@@ -71,3 +71,13 @@ input:focus{border-color:var(--nx-accent);box-shadow:0 0 0 3px rgba(92,72,214,.1
 body :is(h1,#heading){font-weight:900}
 body :is(h2,h3){font-weight:800}
 body :is(button,label,.eyebrow,.nx-auth-footer a){font-weight:750}
+
+/* Shared NEXORA accessibility rules */
+body :is(button,input,a):focus-visible{outline:3px solid #255be3;outline-offset:3px}
+body :is(button,input[type="submit"]){min-height:44px}
+body input{max-width:100%;box-sizing:border-box}
+body .muted{line-height:1.55}
+body .primary:disabled{cursor:not-allowed}
+@media(prefers-color-scheme:dark){body :is(button,input,a):focus-visible{outline-color:#a9c5ff}}
+@media(max-width:600px){body input{font-size:16px!important}}
+@media(prefers-reduced-motion:reduce){body :is(.panel,.primary,.tab,.verify-modal-card){transition:none!important;animation:none!important}}
