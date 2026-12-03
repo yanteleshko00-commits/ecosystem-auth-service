@@ -14,6 +14,7 @@ import { requirePaymentWebhook, requireService } from './service-auth.js';
 import { packages, resolveUsageBucket, subscriptionStatus, reservationLimit, productNames } from './policy.js';
 import { takePersistentRate } from './rate-limits.js';
 import { isIP } from 'node:net';
+import {installBusinessRoutes,rewardReferral} from './business.js';
 
 export const router = express.Router();
 const codeTtlMinutes = 15;
@@ -539,6 +540,7 @@ router.post('/v1/internal/payments/grant', requirePaymentWebhook, async (req, re
     );
     if (!inserted.rowCount) return { duplicate: true };
     await db.query('UPDATE users SET paid_credits = paid_credits + $1, updated_at = NOW() WHERE id = $2', [pack.credits, parsed.data.userId]);
+    await rewardReferral(db,parsed.data.userId);
     return { duplicate: false, creditsGranted: pack.credits };
   });
   if (granted.notFound) return res.status(404).json({ error: 'user_not_found' });
@@ -649,3 +651,5 @@ router.get('/v1/me/workspace/:id/project',requireUser,async(req,res)=>{
  const q=await pool.query("SELECT project_job,project_cap,project_origin FROM support_items WHERE id=$1 AND user_id=$2 AND kind='project'",[req.params.id,req.user.id]);const item=q.rows[0];if(!item||!projectOrigins.has(item.project_origin))return res.status(404).json({error:'not_found'});
  try{const r=await fetch(item.project_origin+'/internal/support-project/'+item.project_job,{headers:{'x-nexora-delivery':item.project_cap},redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)return res.status(r.status===404?404:502).json({error:r.status===404?'Проект больше не хранится на сервере.':'Генератор временно недоступен.'});return res.json(await r.json());}catch{return res.status(502).json({error:'Генератор временно недоступен.'});}
 });
+
+installBusinessRoutes(router,requireSameOrigin,consoleOwner);
