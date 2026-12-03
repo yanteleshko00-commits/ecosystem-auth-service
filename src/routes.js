@@ -255,10 +255,10 @@ router.post('/v1/auth/logout', requireSameOrigin, async (req, res) => {
 });
 
 router.get('/v1/me', requireUser, (req, res) => {
-  const { id, name, email, free_requests_used, paid_credits, session_id, subscribed_until } = req.user;
+  const { id, name, email, free_requests_used, paid_credits, session_id, subscribed_until, email_verified_at } = req.user;
   return res.json({
     sessionId: session_id,
-    user: { id, name, email },
+    user: { id, name, email, emailVerified: Boolean(email_verified_at) },
     usage: { freeRequestsUsed: free_requests_used, freeRequestsRemaining: Math.max(0, 3 - free_requests_used), paidCredits: paid_credits },
     packages, subscription:subscriptionStatus(subscribed_until)
   });
