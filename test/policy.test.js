@@ -17,9 +17,9 @@ test('paid credits are used only after free requests are exhausted', () => {
 
 test('package prices and credit counts match the agreed price list', () => {
   assert.deepEqual(packages, {
-    mini: { priceRub: 200, credits: 3 },
-    pro: { priceRub: 500, credits: 5 },
-    max: { priceRub: 1000, credits: 10 }
+    mini: { priceRub: 99, credits: 5 },
+    pro: { priceRub: 299, credits: 20 },
+    max: { priceRub: 499, credits: 50 }
   });
 });
 
