@@ -87,9 +87,9 @@ test('PostgreSQL: OTP lockout, OAuth session, usage and payment idempotency', {s
    const finalize='/v1/internal/usage/'+one.data.reservationId+'/finalize';
    assert.equal((await call(finalize,{outcome:'failure'},svc)).data.status,'refunded');
    assert.equal((await call(finalize,{outcome:'failure'},svc)).data.replayed,true);
-   const payment={eventId:crypto.randomUUID(),userId:uid,packageId:'mini',amountRub:200};
+   const payment={eventId:crypto.randomUUID(),userId:uid,packageId:'mini',amountRub:99};
    const payHeaders={'x-payment-webhook-secret':webhook};
-   assert.equal((await call('/v1/internal/payments/grant',payment,payHeaders)).data.creditsGranted,3);
+   assert.equal((await call('/v1/internal/payments/grant',payment,payHeaders)).data.creditsGranted,5);
    assert.equal((await call('/v1/internal/payments/grant',payment,payHeaders)).data.duplicate,true);
    const balance=await pool.query('SELECT free_requests_used,paid_credits FROM users WHERE id=$1',[uid]);
    assert.equal(balance.rows[0].free_requests_used,0);assert.equal(balance.rows[0].paid_credits,5);
