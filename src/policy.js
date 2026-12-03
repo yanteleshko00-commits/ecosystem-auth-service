@@ -1,7 +1,7 @@
 export const packages = Object.freeze({
-  mini: Object.freeze({ priceRub: 200, credits: 3 }),
-  pro: Object.freeze({ priceRub: 500, credits: 5 }),
-  max: Object.freeze({ priceRub: 1000, credits: 10 })
+  mini: Object.freeze({ priceRub: 99, credits: 5 }),
+  pro: Object.freeze({ priceRub: 299, credits: 20 }),
+  max: Object.freeze({ priceRub: 499, credits: 50 })
 });
 
 export function resolveUsageBucket({ freeRequestsUsed, paidCredits }) {
