@@ -1,0 +1,49 @@
+name: NEXORA account integration
+on:
+  pull_request:
+  push:
+    branches: [main, nexora-business-release]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexora_ci
+          POSTGRES_PASSWORD: local_ci_only
+          POSTGRES_DB: nexora_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U nexora_ci -d nexora_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NODE_ENV: test
+      PORT: 4000
+      AUTH_PUBLIC_URL: http://127.0.0.1:4000
+      DATABASE_URL: postgres://nexora_ci:local_ci_only@127.0.0.1:5432/nexora_ci
+      TOKEN_PEPPER: ci-token-pepper-is-not-a-production-secret
+      NEXORA_REDIRECT_URI: https://nexora-lobby.onrender.com/auth/callback
+      NEXORA_CLIENT_SECRET: ci-oauth-secret-is-not-a-production-secret
+      NEXORA_SERVICE_API_KEY: ci-service-key-is-not-a-production-secret
+      PAYMENT_WEBHOOK_SECRET: ci-payment-secret-is-not-a-production-secret
+      COOKIE_SECURE: 'false'
+      TRUST_PROXY: 'false'
+      YOOKASSA_TEST_ENABLED: 'false'
+      NEXORA_REFERRALS_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run migrate
+      - run: npm run test:integration

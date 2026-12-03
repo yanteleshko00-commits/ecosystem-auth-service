@@ -14,11 +14,12 @@ import { requirePaymentWebhook, requireService } from './service-auth.js';
 import { packages, resolveUsageBucket, subscriptionStatus, reservationLimit, productNames } from './policy.js';
 import { takePersistentRate } from './rate-limits.js';
 import { isIP } from 'node:net';
+import {installBusinessRoutes,rewardReferral} from './business.js';
 
 export const router = express.Router();
 const codeTtlMinutes = 15;
 const sessionTtlSeconds = config.SESSION_TTL_DAYS * 86400;
-const registerSchema = z.object({ name: z.string().trim().min(1).max(60), email: z.string().email().max(254), password: z.string().min(8).max(128) });
+const registerSchema = z.object({ name: z.string().trim().min(1).max(60).optional().default('Пользователь'), email: z.string().email().max(254), password: z.string().min(8).max(128) });
 const loginSchema = z.object({ email: z.string().email().max(254), password: z.string().min(6).max(128) });
 const emailSchema = z.object({ email: z.string().email().max(254) });
 const codeSchema = z.object({ email: z.string().email().max(254), code: z.string().regex(/^\d{6}$/) });
@@ -104,64 +105,37 @@ router.post('/v1/auth/register', requireSameOrigin, async (req, res) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_registration_data' });
   const email = normalizeEmail(parsed.data.email);
-  if(!await takePersistentRate(pool,'registration-ip',req.clientAddress,6,86400))return res.status(429).json({error:'registration_rate_limited',message:'Лимит регистраций с этого адреса. Повторите завтра.'});
-  const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-  if (existing.rowCount) {
-    return res.status(201).json({ ok: true, message: 'Если регистрация доступна, проверьте почту и введите код подтверждения.' });
-  }
-
-  // A long-lived, HttpOnly device cookie groups registrations from this browser.
-  const rawDevice=req.cookies?.ecosystem_device;
-  const validDevice=typeof rawDevice==='string'&&/^[A-Za-z0-9_-]{32,128}$/.test(rawDevice);
-  const deviceToken = validDevice ? rawDevice : randomToken(32);
-  if (!validDevice) {
-    res.cookie('ecosystem_device', deviceToken, {
-      httpOnly: true,
-      secure: config.cookieSecure,
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 10 * 365 * 24 * 60 * 60 * 1000
+  // Establish the browser cookie before creating an account; retries use the same token.
+  const rawDevice = req.cookies?.ecosystem_device;
+  if (typeof rawDevice !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(rawDevice)) {
+    res.cookie('ecosystem_device', randomToken(32), {
+      httpOnly: true, secure: config.cookieSecure, sameSite: 'lax', path: '/',
+      maxAge: 400 * 24 * 60 * 60 * 1000
     });
+    return res.status(428).json({error:'device_cookie_required',message:'Разрешите cookies и повторите регистрацию.'});
   }
-  const deviceHash = sha256(deviceToken);
+  if(!await takePersistentRate(pool,'registration-ip',req.clientAddress,6,86400))return res.status(429).json({error:'registration_rate_limited',message:'Лимит регистраций с этого адреса. Повторите завтра.'});
+  const deviceHash = sha256(rawDevice);
   const passwordHash = await hashPassword(parsed.data.password);
+  const token = randomToken(48);
   const created = await transaction(async db => {
-    // Serialize registrations for this device so simultaneous requests cannot exceed the cap.
     await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [deviceHash]);
-    const count = await db.query(
-      'SELECT COUNT(*)::int AS total FROM device_accounts WHERE device_hash = $1',
-      [deviceHash]
-    );
+    const count = await db.query('SELECT COUNT(*)::int AS total FROM device_accounts WHERE device_hash = $1', [deviceHash]);
     if (count.rows[0].total >= 3) return { limitReached: true };
     const inserted = await db.query(
       'INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id',
       [parsed.data.name, email, passwordHash]
     );
-    if(!inserted.rowCount)return {alreadyExists:true};
-    await db.query(
-      'INSERT INTO device_accounts (device_hash, user_id) VALUES ($1, $2)',
-      [deviceHash, inserted.rows[0].id]
-    );
-    return { userId: inserted.rows[0].id };
+    if (!inserted.rowCount) return {alreadyExists:true};
+    const id = inserted.rows[0].id;
+    await db.query('INSERT INTO device_accounts (device_hash, user_id) VALUES ($1, $2)', [deviceHash,id]);
+    await db.query("INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, NOW() + ($3 || ' seconds')::interval)", [id,sha256(token),String(sessionTtlSeconds)]);
+    return {userId:id};
   });
-  if(created.alreadyExists)return res.status(201).json({ok:true,message:'Если регистрация доступна, проверьте почту и введите код подтверждения.'});
-  if (created.limitReached) {
-    return res.status(429).json({
-      error: 'device_account_limit',
-      message: 'На одном устройстве можно создать не более 3 аккаунтов NEXORA ID. Войдите в существующий аккаунт.'
-    });
-  }
-  const code = await createEmailToken(created.userId, 'verify_email');
-  try {
-    await sendCodeEmail({ to: email, code, purpose: 'verify_email' });
-  } catch (error) {
-    console.error('Registration email delivery failed:', {
-      code: error.code, httpStatus: error.httpStatus, smtpResponseCode: error.smtpResponseCode, message: error.message
-    });
-    // A uniform response prevents account enumeration through SMTP failures.
-    return res.status(201).json({ok:true,message:'Если регистрация доступна, проверьте почту и введите код подтверждения.'});
-  }
-  return res.status(201).json({ ok: true, message: 'Если регистрация доступна, проверьте почту и введите код подтверждения.' });
+  if (created.limitReached) return res.status(429).json({error:'device_account_limit',message:'В этом браузере уже создано 3 аккаунта NEXORA ID. Войдите в существующий аккаунт.'});
+  if (created.alreadyExists) return res.status(409).json({error:'account_already_exists',message:'Не удалось создать аккаунт. Попробуйте войти.'});
+  issueCookieSession(res,token);
+  return res.status(201).json({ok:true,message:'Аккаунт создан. Вход выполнен.'});
 });
 
 router.post('/v1/auth/send-login-code', requireSameOrigin, async (req, res) => {
@@ -216,12 +190,12 @@ router.post('/v1/auth/verify-login-code', requireSameOrigin, async (req, res) =>
   return res.json({ ok: true, message: 'Вход в NEXORA ID выполнен.' });
 });
 
-router.post('/v1/auth/resend-verification', requireSameOrigin, async (req, res) => {
+router.post('/v1/auth/resend-verification', requireSameOrigin, requireUser, async (req, res) => {
   const parsed = emailSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_email' });
   const email = normalizeEmail(parsed.data.email);
   const user = await pool.query('SELECT id, email_verified_at FROM users WHERE email = $1', [email]);
-  if (!user.rowCount || user.rows[0].email_verified_at) {
+  if (!user.rowCount || user.rows[0].id !== req.user.id || user.rows[0].email_verified_at) {
     return res.json({ ok: true, message: 'Если аккаунт требует подтверждения, письмо будет отправлено.' });
   }
   const code = await createEmailToken(user.rows[0].id, 'verify_email');
@@ -244,12 +218,12 @@ router.post('/v1/auth/resend-verification', requireSameOrigin, async (req, res) 
   return res.json({ ok: true, message: 'Код отправлен. Проверьте Входящие и Спам.' });
 });
 
-router.post('/v1/auth/verify-email', requireSameOrigin, async (req, res) => {
+router.post('/v1/auth/verify-email', requireSameOrigin, requireUser, async (req, res) => {
   const parsed = codeSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_verification_data' });
   const email = normalizeEmail(parsed.data.email);
   const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-  if (!user.rowCount) return res.status(400).json({ error: 'invalid_or_expired_code' });
+  if (!user.rowCount || user.rows[0].id !== req.user.id) return res.status(400).json({ error: 'invalid_or_expired_code' });
   const verified = await transaction(async db => {
     const consumed = await consumeEmailToken(user.rows[0].id, parsed.data.code, 'verify_email', db);
     if (!consumed) return false;
@@ -257,7 +231,6 @@ router.post('/v1/auth/verify-email', requireSameOrigin, async (req, res) => {
     return true;
   });
   if (!verified) return res.status(400).json({ error: 'invalid_or_expired_code' });
-  await makeSession(user.rows[0].id, res);
   return res.json({ ok: true, message: 'Email подтверждён. Вход в NEXORA ID выполнен.' });
 });
 
@@ -271,7 +244,6 @@ router.post('/v1/auth/login', requireSameOrigin, async (req, res) => {
     return res.status(401).json({ error: 'invalid_credentials', message: 'Неверный email или пароль.' });
   }
   if (user.banned) return res.status(403).json({error:'account_blocked'});
-  if (!user.email_verified_at) return res.status(403).json({ error: 'email_not_verified', message: 'Сначала подтвердите email.' });
   await makeSession(user.id, res);
   return res.json({ ok: true, message: 'Вход выполнен.' });
 });
@@ -284,10 +256,10 @@ router.post('/v1/auth/logout', requireSameOrigin, async (req, res) => {
 });
 
 router.get('/v1/me', requireUser, (req, res) => {
-  const { id, name, email, free_requests_used, paid_credits, session_id, subscribed_until } = req.user;
+  const { id, name, email, free_requests_used, paid_credits, session_id, subscribed_until, email_verified_at } = req.user;
   return res.json({
     sessionId: session_id,
-    user: { id, name, email },
+    user: { id, name, email, emailVerified: Boolean(email_verified_at) },
     usage: { freeRequestsUsed: free_requests_used, freeRequestsRemaining: Math.max(0, 3 - free_requests_used), paidCredits: paid_credits },
     packages, subscription:subscriptionStatus(subscribed_until)
   });
@@ -364,7 +336,7 @@ router.get('/oauth/authorize', async (req, res) => {
     if (typeof deviceId !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(deviceId) || typeof deviceSignature !== 'string' || !timingSafeEqualText(deviceSignature, expectedDeviceSignature)) {
       return res.status(400).send('Invalid device registration token.');
     }
-    res.cookie('ecosystem_device', deviceId, {
+    if (!/^[A-Za-z0-9_-]{32,128}$/.test(req.cookies?.ecosystem_device ?? '')) res.cookie('ecosystem_device', deviceId, {
       httpOnly: true,
       secure: config.cookieSecure,
       sameSite: 'lax',
@@ -453,7 +425,7 @@ router.post('/v1/internal/session/validate', requireService, async (req, res) =>
     `SELECT u.id, u.name, u.email, u.free_requests_used, u.paid_credits, u.subscribed_until
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = $1 AND u.id = $2 AND s.expires_at > NOW()
-         AND NOT u.banned AND u.email_verified_at IS NOT NULL`, [sessionId, userId]);
+         AND NOT u.banned`, [sessionId, userId]);
   if (!result.rowCount) return res.status(401).json({ error: 'invalid_session' });
   const u = result.rows[0];
   res.json({ user: { id: u.id, name: u.name, email: u.email },
@@ -568,6 +540,7 @@ router.post('/v1/internal/payments/grant', requirePaymentWebhook, async (req, re
     );
     if (!inserted.rowCount) return { duplicate: true };
     await db.query('UPDATE users SET paid_credits = paid_credits + $1, updated_at = NOW() WHERE id = $2', [pack.credits, parsed.data.userId]);
+    await rewardReferral(db,parsed.data.userId);
     return { duplicate: false, creditsGranted: pack.credits };
   });
   if (granted.notFound) return res.status(404).json({ error: 'user_not_found' });
@@ -678,3 +651,5 @@ router.get('/v1/me/workspace/:id/project',requireUser,async(req,res)=>{
  const q=await pool.query("SELECT project_job,project_cap,project_origin FROM support_items WHERE id=$1 AND user_id=$2 AND kind='project'",[req.params.id,req.user.id]);const item=q.rows[0];if(!item||!projectOrigins.has(item.project_origin))return res.status(404).json({error:'not_found'});
  try{const r=await fetch(item.project_origin+'/internal/support-project/'+item.project_job,{headers:{'x-nexora-delivery':item.project_cap},redirect:'error',signal:AbortSignal.timeout(30000)});if(!r.ok)return res.status(r.status===404?404:502).json({error:r.status===404?'Проект больше не хранится на сервере.':'Генератор временно недоступен.'});return res.json(await r.json());}catch{return res.status(502).json({error:'Генератор временно недоступен.'});}
 });
+
+installBusinessRoutes(router,requireSameOrigin,consoleOwner);

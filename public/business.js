@@ -1,0 +1,29 @@
+(()=>{
+ const $=id=>document.getElementById(id);
+ const node=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;return n};
+ let editing=null;
+ async function api(path,method='GET',body){
+  const r=await fetch('/v1/me/'+path,{method,credentials:'same-origin',cache:'no-store',headers:body?{'Content-Type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(20000)});
+  const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(({cloud_limit:'Достигнут лимит 100 материалов.',not_found_or_revision_conflict:'Материал изменился на другом устройстве. Откройте его заново.',invalid_material:'Проверьте название и размер материала (до 64 КБ).',referral_unavailable:'Код нельзя применить к этому аккаунту.',referrals_disabled:'Программа приглашений пока отключена.'}[d.error])||'Ошибка сервера ('+r.status+').');return d;
+ }
+ function status(id,text){$(id).textContent=text||''}
+ function reset(){editing=null;$('cloud-form').reset();status('cloud-status','')}
+ async function list(){
+  try{const d=await api('cloud');const root=$('cloud-items');root.replaceChildren();if(!d.items.length)root.append(node('p','Пока нет сохранённых материалов.'));
+   for(const item of d.items){const a=node('article','');a.append(node('h3',item.title),node('small',item.kind+' · '+new Date(item.updated_at).toLocaleString('ru-RU')));
+    const open=node('button','Открыть');open.onclick=async()=>{try{const d=await api('cloud/'+item.id);editing=d.item;$('cloud-name').value=editing.title;$('cloud-kind').value=editing.kind;$('cloud-content').value=editing.content;$('cloud-name').focus();status('cloud-status','Материал открыт.')}catch(e){status('cloud-status',e.message)}};
+    const save=node('button','Скачать');save.onclick=async()=>{try{const d=await api('cloud/'+item.id);const href=URL.createObjectURL(new Blob([d.item.content],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=href;a.download=d.item.title.replace(/[\\/]/g,'_')+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(href),1000)}catch(e){status('cloud-status',e.message)}};
+    const del=node('button','Удалить');del.onclick=async()=>{if(!confirm('Удалить материал?'))return;try{await api('cloud/'+item.id,'DELETE');if(editing?.id===item.id)reset();await list()}catch(e){status('cloud-status',e.message)}};a.append(open,save,del);root.append(a);
+   }
+  }catch(e){status('cloud-status',e.message)}
+ }
+ $('cloud-new').onclick=reset;
+ $('cloud-form').onsubmit=async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button[type=submit]');button.disabled=true;try{const body={title:$('cloud-name').value,kind:$('cloud-kind').value,content:$('cloud-content').value};if(editing)body.revision=editing.revision;const d=await api(editing?'cloud/'+editing.id:'cloud',editing?'PATCH':'POST',body);editing=d.item;status('cloud-status','Сохранено в облаке.');await list()}catch(e){status('cloud-status',e.message)}finally{button.disabled=false}};
+ async function activity(){try{const d=await api('activity');const root=$('activity');root.replaceChildren();for(const [title,items] of [['Генерации',d.usage],['Покупки',d.purchases]]){root.append(node('h3',title));if(!items.length)root.append(node('p','История пока пуста.'));for(const i of items){const a=node('article','');a.append(node('p',i.product?i.product+' · '+({succeeded:'Готово',refunded:'Ошибка / возврат кредита',reserved:'В процессе'}[i.status]||i.status):i.package_id.toUpperCase()+' · '+i.amount_rub+' ₽ · '+i.credits_granted+' генераций'),node('small',new Date(i.created_at).toLocaleString('ru-RU')));root.append(a)}}status('activity-status','Последние 100 записей каждого типа.')}catch(e){status('activity-status',e.message)}}
+ async function referrals(){try{const d=await api('referrals');const url=new URL('/login',location.origin);url.searchParams.set('mode','register');url.searchParams.set('next','/workspace?ref='+encodeURIComponent(d.code));$('ref-link').value=url.href;$('ref-copy').disabled=!d.enabled;$('ref-form').querySelector('button').disabled=!d.enabled;status('ref-state',d.enabled?'Приглашено: '+d.invited+' · начислено бонусов: '+d.rewarded+'. 1 генерация за первую подтверждённую покупку друга.':'Программа подготовлена, но ещё не активна.');}catch(e){status('ref-state',e.message)}}
+ $('ref-copy').onclick=async()=>{try{await navigator.clipboard.writeText($('ref-link').value);status('ref-state','Ссылка скопирована.')}catch{$('ref-link').select();status('ref-state','Скопируйте выделенную ссылку.')}};
+ const params=new URLSearchParams(location.search);$('ref-code').value=params.get('ref')||'';
+ $('ref-form').onsubmit=async e=>{e.preventDefault();const b=e.currentTarget.querySelector('button');b.disabled=true;try{await api('referrals','POST',{code:$('ref-code').value.trim()});status('ref-state','Код применён.');$('ref-code').value='';}catch(e){status('ref-state',e.message)}finally{b.disabled=false}};
+ async function payment(){try{const d=await api('payment-test');if(!d.enabled)return;$('test-payment').hidden=false;const root=$('test-packages');for(const [id,p] of Object.entries(d.packages)){const b=node('button',id.toUpperCase()+' · '+p.priceRub+' ₽ (тест)');b.onclick=async()=>{b.disabled=true;try{const order=await api('payment-test','POST',{id:crypto.randomUUID(),packageId:id});if(order.confirmationUrl)location.assign(order.confirmationUrl);else status('test-payment-status',order.status)}catch(e){status('test-payment-status',e.message)}finally{b.disabled=false}};root.append(b)}if(params.get('payment')){const p=await api('payment-test/'+encodeURIComponent(params.get('payment')));status('test-payment-status','Тестовый платёж: '+p.status+'. Реальные кредиты не начислены.')}}catch(e){status('test-payment-status',e.message)}}
+ list();activity();referrals();payment();$('refresh').addEventListener('click',()=>{list();activity();referrals()});
+})();
