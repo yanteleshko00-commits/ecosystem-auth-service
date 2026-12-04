@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS console_passkeys (
+  credential_id TEXT PRIMARY KEY,
+  public_key BYTEA NOT NULL,
+  counter BIGINT NOT NULL CHECK (counter BETWEEN 0 AND 4294967295),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
