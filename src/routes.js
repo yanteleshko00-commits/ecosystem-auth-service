@@ -84,6 +84,10 @@ async function makeSession(userId, res, expectedHash = null) {
 
 router.get('/health', async (_req, res) => {
   await pool.query('SELECT 1');
+  res.json({ok:true,service:'ecosystem-auth',database:'connected'});
+});
+router.get('/v1/console/health', consoleOwner, async (_req,res)=>{
+  await pool.query('SELECT 1');
   const hasCredentials = Boolean(config.SMTP_USER && config.SMTP_PASSWORD);
   const hasSender = Boolean(
     config.SMTP_FROM_EMAIL || config.SMTP_USER.includes('@') ||
@@ -108,7 +112,7 @@ router.get('/health', async (_req, res) => {
 
 function requireSameOrigin(req, res, next) {
   const origin = req.get('origin');
-  if (origin && origin !== config.authOrigin) return res.status(403).json({ error: 'origin_not_allowed' });
+  if (req.get('sec-fetch-site')==='cross-site' || origin && origin !== config.authOrigin) return res.status(403).json({ error: 'origin_not_allowed' });
   return next();
 }
 
@@ -597,25 +601,30 @@ router.post('/v1/internal/payments/grant', requirePaymentWebhook, async (req, re
   return res.json({ ok: true, ...granted });
 });
 
-router.get('/logout', async (req, res) => {
-  const token = req.cookies?.[config.SESSION_COOKIE_NAME];
-  if (token) await pool.query('DELETE FROM sessions WHERE token_hash = $1', [sha256(token)]);
-  clearSessionCookie(res);
-
+function logoutTarget(req) {
   const clientId = typeof req.query.client_id === 'string' ? req.query.client_id : '';
   const returnTo = typeof req.query.return_to === 'string' ? req.query.return_to : '';
   const client = config.clients.find(item => item.clientId === clientId);
-  let target = '/login';
   if (client && returnTo) {
     try {
       const requested = new URL(returnTo);
       const allowedOrigins = new Set(client.redirectUris.map(uri => new URL(uri).origin));
-      if (requested.protocol === 'https:' && allowedOrigins.has(requested.origin)) {
-        target = requested.origin + '/';
-      }
+      if (requested.protocol === 'https:' && allowedOrigins.has(requested.origin)) return requested.origin + '/';
     } catch {}
   }
-  return res.redirect(302, target);
+  return '/login';
+}
+router.get('/logout', async (req,res)=>{
+  res.set('Cache-Control','no-store');
+  if (!await findSessionUser(req)) return res.redirect(302,logoutTarget(req));
+  return res.type('html').send('<!doctype html><html lang="ru"><meta charset="utf-8"><title>Выход из NEXORA ID</title><h1>Выйти из аккаунта?</h1><form method="post"><button type="submit">Выйти</button></form><a href="/workspace">Отмена</a></html>');
+});
+router.post('/logout',requireSameOrigin,async(req,res)=>{
+  if(req.get('origin')!==config.authOrigin&&req.get('sec-fetch-site')!=='same-origin')return res.status(403).json({error:'origin_not_allowed'});
+  const token=req.cookies?.[config.SESSION_COOKIE_NAME];
+  if(token)await pool.query('DELETE FROM sessions WHERE token_hash=$1',[sha256(token)]);
+  clearSessionCookie(res);
+  return res.redirect(303,logoutTarget(req));
 });
 
 router.get('/login', (_req, res) => res.sendFile(fileURLToPath(new URL('../public/login.html', import.meta.url))));
@@ -623,7 +632,7 @@ router.get('/assets/auth.js', (_req, res) => res.sendFile(fileURLToPath(new URL(
 router.get('/assets/auth.css', (_req, res) => res.sendFile(fileURLToPath(new URL('../public/auth.css', import.meta.url))));
 
 function consoleOwner(req, res, next) {
-  const key = process.env.NEXORA_CONSOLE_SECRET;
+  const key = config.NEXORA_CONSOLE_SECRET;
   res.set('Cache-Control', 'no-store');
   if (!key || key.length < 32 || !timingSafeEqualText(req.get('authorization'), 'Bearer ' + key)) {
     return res.status(403).json({error: 'forbidden'});
