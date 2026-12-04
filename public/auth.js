@@ -6,7 +6,7 @@ const nextPath = (() => {
 })();
 let mode = 'login';
 let loginCodeRequested = false;
-let passwordLoginMode = false;
+let passwordLoginMode = true;
 let verifyRequestBusy = false;
 let loginResendTimer = null;
 
@@ -60,25 +60,27 @@ document.addEventListener('keydown', event => {
 function setMode(nextMode) {
   mode = nextMode;
   loginCodeRequested = false;
-  passwordLoginMode = false;
+  passwordLoginMode = true;
   closeVerifyModal();
   if (loginResendTimer) clearInterval(loginResendTimer);
   $('#heading').textContent = mode === 'login' ? 'Войти в NEXORA ID' : 'Создать NEXORA ID';
   $('#subheading').textContent = mode === 'login'
-    ? 'Один аккаунт для всех сервисов. Войдите по коду из письма.'
+    ? 'Один аккаунт для всех сервисов. Войдите по email и паролю.'
     : 'Создайте один аккаунт и используйте его во всей экосистеме.';
   $('#name-field').classList.toggle('hidden', mode !== 'register');
   $('#name').required = mode === 'register';
-  $('#password-field').classList.toggle('hidden', mode === 'login');
-  $('#password').required = mode === 'register';
+  $('#password-field').classList.remove('hidden');
+  $('#password').required = true;
+  $('#password').minLength = mode === 'register' ? 8 : 6;
+  $('#password').autocomplete = mode === 'register' ? 'new-password' : 'current-password';
   $('#login-code-field').classList.add('hidden');
   $('#login-code-resend').classList.add('hidden');
-  $('#verify-email-action').classList.remove('hidden');
+  $('#verify-email-action').classList.add('hidden');
   $('#verify-email-action').textContent = mode === 'register' ? 'Подтвердить email' : 'Не пришло письмо?';
-  $('#submit').textContent = mode === 'login' ? 'Получить код' : 'Создать аккаунт';
-  $('#password-login-toggle').classList.toggle('hidden', mode !== 'login');
+  $('#submit').textContent = mode === 'login' ? 'Войти' : 'Создать аккаунт';
+  $('#password-login-toggle').classList.add('hidden');
   $('#password-login-toggle').textContent = 'Войти по паролю';
-  $('#forgot').classList.add('hidden');
+  $('#forgot').classList.toggle('hidden', mode !== 'login');
   document.querySelectorAll('.tab').forEach(button =>
     button.classList.toggle('active', button.dataset.mode === mode)
   );
@@ -197,7 +199,8 @@ $('#auth-form').addEventListener('submit', async event => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    openVerifyModal(email, 'Код подтверждения отправлен. Проверьте Входящие и Спам.');
+    await requestJson('/v1/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: payload.password }) });
+    location.assign(nextPath);
   } catch (error) {
     showMessage(error.message || 'Не удалось выполнить запрос.');
   } finally {
@@ -305,8 +308,8 @@ function mapError(code) {
     invalid_or_expired_code: 'Код неверный или срок его действия истёк.',
     invalid_verification_data: 'Введите корректный шестизначный код.',
     email_delivery_unavailable: 'Письмо не отправлено. Проверьте почтовые настройки и адрес отправителя.',
-    account_already_exists: 'Аккаунт уже существует. Войдите или подтвердите email.',
-    invalid_registration_data: 'Проверьте имя и email. Пароль должен содержать минимум 6 символов.',
+    account_already_exists: 'Аккаунт уже существует. Войдите с паролем.',
+    invalid_registration_data: 'Проверьте имя и email. Пароль должен содержать минимум 8 символов.',
     invalid_email: 'Проверьте правильность email.',
     origin_not_allowed: 'Запрос с этого адреса не разрешён.'
   };
