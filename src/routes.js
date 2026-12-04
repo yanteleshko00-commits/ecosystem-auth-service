@@ -495,7 +495,7 @@ router.post('/v1/internal/usage/reserve', requireService, async (req, res) => {
   const { userId, idempotencyKey } = parsed.data;
   const product=req.service.clientId==='projects-ian'?'project':(parsed.data.product||'argosha');
   const reservation = await transaction(async db => {
-    const account = await db.query('SELECT free_requests_used, paid_credits, subscribed_until > NOW() AS subscribed FROM users WHERE id = $1 AND NOT banned AND email_verified_at IS NOT NULL FOR UPDATE', [userId]);
+    const account = await db.query('SELECT free_requests_used, paid_credits, credit_debt, subscribed_until > NOW() AS subscribed FROM users WHERE id = $1 AND NOT banned AND email_verified_at IS NOT NULL FOR UPDATE', [userId]);
     if (!account.rowCount) return { notFound: true };
     if(parsed.data.sessionId){const live=await db.query('SELECT id FROM sessions WHERE id=$1 AND user_id=$2 AND expires_at>NOW()',[parsed.data.sessionId,userId]);if(!live.rowCount)return {notFound:true};}
     const existing = await db.query(
@@ -505,6 +505,7 @@ router.post('/v1/internal/usage/reserve', requireService, async (req, res) => {
     );
     if (existing.rowCount) return { ...existing.rows[0], replayed: true };
     const row = account.rows[0];
+    if(row.credit_debt>0)return {insufficient:true};
     const counts=await db.query("SELECT COUNT(*) FILTER (WHERE created_at>NOW()-INTERVAL '1 hour')::int AS hourly, COUNT(*) FILTER (WHERE status='reserved' AND created_at>NOW()-INTERVAL '30 minutes')::int AS active FROM usage_events WHERE user_id=$1 AND created_at>NOW()-INTERVAL '1 hour'",[userId]);
     const limited=reservationLimit(counts.rows[0]);
     if(limited)return {limited};
@@ -557,7 +558,7 @@ router.post('/v1/internal/usage/:reservationId/finalize', requireService, async 
     if (event.bucket === 'free') {
       await db.query('UPDATE users SET free_requests_used = GREATEST(0, free_requests_used - 1), updated_at = NOW() WHERE id = $1', [event.user_id]);
     } else if (event.bucket === 'paid') {
-      await db.query('UPDATE users SET paid_credits = paid_credits + 1, updated_at = NOW() WHERE id = $1', [event.user_id]);
+      await db.query('UPDATE users SET paid_credits=paid_credits+CASE WHEN credit_debt=0 THEN 1 ELSE 0 END,credit_debt=GREATEST(0,credit_debt-1),updated_at=NOW() WHERE id=$1', [event.user_id]);
     }
     await db.query("UPDATE usage_events SET status = 'refunded', finalized_at = NOW() WHERE id = $1", [event.id]);
     return { status: 'refunded', replayed: false };
@@ -567,23 +568,31 @@ router.post('/v1/internal/usage/:reservationId/finalize', requireService, async 
 });
 
 router.post('/v1/internal/payments/grant', requirePaymentWebhook, async (req, res) => {
-  const schema = z.object({ eventId: z.string().min(8).max(200), userId: z.string().uuid(), packageId: z.enum(['mini', 'pro', 'max']), amountRub: z.number().int().positive() });
+  const schema = z.object({ eventId: z.string().min(8).max(200), userId: z.string().uuid(), packageId: z.enum(['mini', 'pro', 'max']), amountRub: z.number().int().positive(), refundedKopecks: z.number().int().nonnegative().optional() });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_payment_event' });
   const pack = packages[parsed.data.packageId];
   if (pack.priceRub !== parsed.data.amountRub) return res.status(400).json({ error: 'payment_amount_mismatch' });
+  const refunded = parsed.data.refundedKopecks ?? 0;
+  if (refunded > pack.priceRub*100) return res.status(400).json({error:'refund_amount_mismatch'});
   const granted = await transaction(async db => {
-    const account = await db.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [parsed.data.userId]);
-    if (!account.rowCount) return { notFound: true };
+    const account = await db.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[parsed.data.userId]);
+    if (!account.rowCount) return {notFound:true};
     const inserted = await db.query(
-      `INSERT INTO billing_events (id, user_id, package_id, amount_rub, credits_granted)
-       VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING RETURNING id`,
-      [parsed.data.eventId, parsed.data.userId, parsed.data.packageId, pack.priceRub, pack.credits]
-    );
-    if (!inserted.rowCount) return { duplicate: true };
-    await db.query('UPDATE users SET paid_credits = paid_credits + $1, updated_at = NOW() WHERE id = $2', [pack.credits, parsed.data.userId]);
-    return { duplicate: false, creditsGranted: pack.credits };
+      "INSERT INTO billing_events (id,user_id,package_id,amount_rub,credits_granted) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING RETURNING id",
+      [parsed.data.eventId,parsed.data.userId,parsed.data.packageId,pack.priceRub,pack.credits]);
+    const event = (await db.query('SELECT * FROM billing_events WHERE id=$1 FOR UPDATE',[parsed.data.eventId])).rows[0];
+    if(event.user_id!==parsed.data.userId||event.package_id!==parsed.data.packageId||event.amount_rub!==pack.priceRub)return {conflict:true};
+    // Cumulative authoritative provider amount: old or duplicate notifications cannot reverse refunds.
+    const nextRefund=Math.max(event.refunded_kopecks,refunded);
+    const creditsAt=amount=>Math.floor(amount*pack.credits/(pack.priceRub*100));
+    const removed=creditsAt(nextRefund)-creditsAt(event.refunded_kopecks);
+    const delta=(inserted.rowCount?pack.credits:0)-removed;
+    if(nextRefund!==event.refunded_kopecks)await db.query('UPDATE billing_events SET refunded_kopecks=$2 WHERE id=$1',[event.id,nextRefund]);
+    if(delta!==0)await db.query('UPDATE users SET paid_credits=GREATEST(0,paid_credits-credit_debt+$2),credit_debt=GREATEST(0,credit_debt-paid_credits-$2),updated_at=NOW() WHERE id=$1',[parsed.data.userId,delta]);
+    return {duplicate:!inserted.rowCount&&removed===0,creditsGranted:inserted.rowCount?pack.credits:0,creditsRevoked:removed,refundedKopecks:nextRefund};
   });
+  if(granted.conflict)return res.status(409).json({error:'payment_event_conflict'});
   if (granted.notFound) return res.status(404).json({ error: 'user_not_found' });
   return res.json({ ok: true, ...granted });
 });
