@@ -65,7 +65,7 @@ async function cleanupExpired() {
         const expired = await db.query("UPDATE usage_events SET status='refunded',finalized_at=NOW() WHERE user_id=$1 AND status='reserved' AND created_at < NOW()-INTERVAL '30 minutes' RETURNING bucket",[user_id]);
         const free=expired.rows.filter(row=>row.bucket==='free').length;
         const paid=expired.rows.filter(row=>row.bucket==='paid').length;
-        if (free || paid) await db.query('UPDATE users SET free_requests_used=GREATEST(0,free_requests_used-$2),paid_credits=paid_credits+$3,updated_at=NOW() WHERE id=$1',[user_id,free,paid]);
+        if (free || paid) await db.query('UPDATE users SET free_requests_used=GREATEST(0,free_requests_used-$2),paid_credits=paid_credits+GREATEST(0,$3-credit_debt),credit_debt=GREATEST(0,credit_debt-$3),updated_at=NOW() WHERE id=$1',[user_id,free,paid]);
       });
     }
     await pool.query("DELETE FROM security_rate_limits WHERE expires_at < NOW()");
