@@ -66,10 +66,61 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    const finalize='/v1/internal/usage/'+one.data.reservationId+'/finalize';
    assert.equal((await call(finalize,{outcome:'failure'},svc)).data.status,'refunded');
    assert.equal((await call(finalize,{outcome:'failure'},svc)).data.replayed,true);
-   const payment={eventId:crypto.randomUUID(),userId:uid,packageId:'mini',amountRub:99};
-   const payHeaders={'x-payment-webhook-secret':webhook};
-   assert.equal((await call('/v1/internal/payments/grant',payment,payHeaders)).data.creditsGranted,5);
-   assert.equal((await call('/v1/internal/payments/grant',payment,payHeaders)).data.duplicate,true);
+   // Actual production checkout module, simulated provider, actual isolated PostgreSQL grant.
+   const {createBilling}=await import('./fixtures/yookassa-billing.mjs');
+   const paymentId=crypto.randomUUID(),orderId=crypto.randomUUID();
+   let providerPayment,providerCreates=0,grantCalls=0;
+   const env={YOOKASSA_MODE:'live',YOOKASSA_LIVE_APPROVED:'1',YOOKASSA_SHOP_ID:'12345',YOOKASSA_SECRET_KEY:'live_fake_ci_only',PAYMENT_WEBHOOK_SECRET:webhook,YOOKASSA_RETURN_ORIGIN:'https://nexora-lobby.onrender.com',YOOKASSA_PILOT_USER_ID:uid};
+   const provider='https://api.yookassa.ru/v3/payments';
+   const transport=async(url,opt)=>{
+    if(url===base+'/v1/internal/payments/grant'){
+     if(opt.body!=='{}')grantCalls++;
+     return fetch(url,opt);
+    }
+    if(url===provider+'?limit=1'&&opt.method==='GET')return Response.json({items:[]});
+    if(url===provider&&opt.method==='POST'){
+     providerCreates++;
+     const payload=JSON.parse(opt.body);
+     assert.deepEqual(payload.amount,{value:'99.00',currency:'RUB'});
+     assert.equal(payload.confirmation.return_url,'https://nexora-lobby.onrender.com/billing.html?returned=1');
+     providerPayment={id:paymentId,status:'pending',paid:false,amount:payload.amount,metadata:payload.metadata,test:false,recipient:{account_id:'12345'},confirmation:{confirmation_url:'https://yookassa.ru/ci-only'}};
+     return Response.json(providerPayment);
+    }
+    if(url===provider+'/'+paymentId&&(!opt.method||opt.method==='GET'))return Response.json(providerPayment);
+    throw Error('Unexpected request blocked by isolated transport');
+   };
+   assert.match(base,/^http:\/\/127\.0\.0\.1:/);
+   const billing=createBilling({env,authOrigin:base,fetchImpl:transport});
+   assert.equal(billing.canPurchase(uid),true);
+   assert.equal(billing.canPurchase(unverifiedId),false);
+   await billing.preflight();
+   const created=await billing.create(uid,'mini',orderId);
+   assert.equal(created.status,'pending');assert.equal(providerCreates,1);
+   console.log('QA Mini: created 99 RUB simulated checkout, correct Lobby return');
+   const notification={type:'notification',event:'payment.succeeded',object:{id:paymentId,status:'succeeded',paid:true}};
+   await assert.rejects(billing.webhook(notification),{status:503});
+   assert.equal(grantCalls,0);
+   providerPayment.status='succeeded';providerPayment.paid=true;
+   await assert.rejects(billing.status(unverifiedId,paymentId),{status:404});
+   providerPayment.amount.value='1.00';
+   await assert.rejects(billing.status(uid,paymentId),{status:404});
+   providerPayment.amount.value='99.00';
+   assert.equal(grantCalls,0);
+   await Promise.all([billing.webhook(notification),billing.webhook(notification)]);
+   const status=await billing.status(uid,paymentId);
+   assert.equal(status.credited,true);assert.equal(status.credits,5);
+   const rows=await pool.query('SELECT count(*)::int AS events, COALESCE(sum(credits_granted),0)::int AS credits FROM billing_events WHERE user_id=$1',[uid]);
+   assert.deepEqual(rows.rows[0],{events:1,credits:5});assert.equal(grantCalls,3);
+   console.log('QA Mini: real isolated PostgreSQL grant +5, three deliveries => one record');
+   const sandbox=createBilling({env:{...env,YOOKASSA_MODE:'test',YOOKASSA_SECRET_KEY:'test_fake_ci_only'},authOrigin:base,fetchImpl:async(url,opt)=>{
+    if(url===provider&&opt.method==='POST'){const payload=JSON.parse(opt.body);providerPayment={...providerPayment,metadata:payload.metadata,test:true,status:'succeeded',paid:true};return Response.json(providerPayment);}
+    if(url===provider+'/'+paymentId)return Response.json(providerPayment);
+    throw Error('Test payment must never call grant');
+   }});
+   await sandbox.create(uid,'mini',crypto.randomUUID());
+   const fake=await sandbox.status(uid,paymentId);
+   assert.equal(fake.test,true);assert.equal(fake.credited,false);
+   console.log('QA Mini: sandbox payment cannot increase real balance');
    const balance=await pool.query('SELECT free_requests_used,paid_credits FROM users WHERE id=$1',[uid]);
    assert.equal(balance.rows[0].free_requests_used,0);assert.equal(balance.rows[0].paid_credits,5);
    await pool.query("UPDATE users SET subscribed_until=NOW()+INTERVAL '1 day' WHERE id=$1",[uid]);
