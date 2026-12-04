@@ -14,6 +14,7 @@ import { requirePaymentWebhook, requireService } from './service-auth.js';
 import { packages, resolveUsageBucket, subscriptionStatus, reservationLimit, productNames } from './policy.js';
 import { clearAccountRate, takePersistentRate } from './rate-limits.js';
 import { isIP } from 'node:net';
+import { consolePasskeys } from './console-passkeys.js';
 
 export const router = express.Router();
 const codeTtlMinutes = 15;
@@ -597,6 +598,10 @@ function consoleOwner(req, res, next) {
   }
   next();
 }
+router.post('/v1/console/passkeys', consoleOwner, requireService, (req, res, next) => {
+  if (req.service.clientId !== 'nexora') return res.status(403).json({error: 'forbidden'});
+  return consolePasskeys(req, res, next);
+});
 router.get('/v1/console/users', consoleOwner, async (req, res) => {
   const list = await pool.query(`SELECT u.id, u.name, u.email, u.banned, u.created_at, u.subscribed_until,
     (SELECT MAX(e.created_at) FROM usage_events e WHERE e.user_id=u.id) AS last_usage
