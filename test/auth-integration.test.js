@@ -88,6 +88,21 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    assert.equal((await call('/v1/internal/usage/reserve',{userId:uid,sessionId:session,idempotencyKey:crypto.randomUUID(),product:'game'},svc)).status,429);
    for(const r of reserved)assert.equal((await call('/v1/internal/usage/'+r.data.reservationId+'/finalize',{outcome:'success'},svc)).status,200);
    const after=await pool.query('SELECT paid_credits FROM users WHERE id=$1',[uid]);assert.equal(after.rows[0].paid_credits,5);
+   // Cumulative refunds are idempotent, even when delivered out of order.
+   const partial=await call('/v1/internal/payments/grant',{...payment,refundedKopecks:4950},payHeaders);
+   assert.equal(partial.data.creditsRevoked,2);
+   assert.equal((await call('/v1/internal/payments/grant',{...payment,refundedKopecks:4950},payHeaders)).data.duplicate,true);
+   assert.equal((await call('/v1/internal/payments/grant',{...payment,refundedKopecks:0},payHeaders)).data.duplicate,true);
+   await pool.query('UPDATE users SET paid_credits=0 WHERE id=$1',[uid]);
+   const full=await call('/v1/internal/payments/grant',{...payment,refundedKopecks:9900},payHeaders);
+   assert.equal(full.data.creditsRevoked,3);
+   const debt=(await pool.query('SELECT paid_credits,credit_debt FROM users WHERE id=$1',[uid])).rows[0];
+   assert.deepEqual(debt,{paid_credits:0,credit_debt:3});
+   assert.equal((await call('/v1/internal/usage/reserve',{...reservation,idempotencyKey:crypto.randomUUID()},svc)).status,402);
+   const nextPayment={...payment,eventId:crypto.randomUUID()};
+   assert.equal((await call('/v1/internal/payments/grant',nextPayment,payHeaders)).status,200);
+   assert.deepEqual((await pool.query('SELECT paid_credits,credit_debt FROM users WHERE id=$1',[uid])).rows[0],{paid_credits:2,credit_debt:0});
+
    assert.equal((await call('/v1/internal/session/revoke',{userId:uid,sessionId:session},svc)).status,200);
    assert.equal((await call('/v1/internal/session/validate',{userId:uid,sessionId:session},svc)).status,401);
    assert.equal((await call('/v1/internal/usage/reserve',{...reservation,idempotencyKey:crypto.randomUUID()},svc)).status,404);
