@@ -60,7 +60,8 @@ app.use(async(req,res,next)=>{
  const name=({'/login':'login.html','/login.html':'login.html','/assets/auth.js':'auth.js','/auth.js':'auth.js','/assets/auth.css':'auth.css','/auth.css':'auth.css'})[req.path];
  if(!name||typeof name!=='string')return next();
  try{
-  const body=await readPublicFile(fileURLToPath(new URL('../public/'+name,import.meta.url)));
+  let body=await readPublicFile(fileURLToPath(new URL('../public/'+name,import.meta.url)));
+  if(name==='login.html' && process.env.NEXORA_RENDER_PROJECT_FLOW==='1') body=Buffer.from(body.toString('utf8').replaceAll('https://nexora-lobby-yan12312.msk1.amvera.tech/', 'https://nexora-lobby.onrender.com/'));
   return sendPublicAsset(req,res,name,body,{'Content-Type':name.endsWith('.html')?'text/html; charset=utf-8':name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','Cache-Control':name.endsWith('.html')?'public, max-age=0, must-revalidate':'public, max-age=300'});
  }catch(error){return next(error);}
 });
