@@ -12,7 +12,7 @@ import {
 } from './security.js';
 import { requirePaymentWebhook, requireService } from './service-auth.js';
 import { packages, resolveUsageBucket, subscriptionStatus, reservationLimit, productNames } from './policy.js';
-import { takePersistentRate } from './rate-limits.js';
+import { clearAccountRate, takePersistentRate } from './rate-limits.js';
 import { isIP } from 'node:net';
 
 export const router = express.Router();
@@ -604,15 +604,40 @@ router.get('/v1/console/users', consoleOwner, async (req, res) => {
   res.json({users:list.rows});
 });
 router.post('/v1/console/users', consoleOwner, async (req,res) => {
-  const parsed = z.object({id:z.string().uuid(), action:z.enum(['ban','unban','subscribe','revoke']), until:z.string().datetime().optional()}).safeParse(req.body);
+  const parsed = z.object({
+    id: z.string().uuid(),
+    action: z.enum(['ban', 'unban', 'subscribe', 'revoke', 'sign_out', 'forget']),
+    until: z.string().datetime().optional(),
+    confirmation: z.string().trim().min(1).max(254).optional()
+  }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({error:'invalid_request'});
-  const {id,action,until}=parsed.data;
+  const {id,action,until,confirmation}=parsed.data;
   if (action==='subscribe' && (!until || Date.parse(until)<=Date.now() || Date.parse(until)>Date.now()+366*86400000)) return res.status(400).json({error:'invalid_date'});
+  if (action === 'forget') {
+    if (!confirmation) return res.status(400).json({error:'confirmation_required'});
+    const confirmed = await transaction(async db => {
+      const {rows: [account]} = await db.query('SELECT email FROM users WHERE id=$1 FOR UPDATE', [id]);
+      if (!account) return true;
+      if (account.email !== confirmation) return false;
+      // The foreign keys also remove sessions, tokens, usage, billing and support records.
+      await db.query('DELETE FROM users WHERE id=$1', [id]);
+      await clearAccountRate(db, account.email);
+      return true;
+    });
+    if (!confirmed) return res.status(409).json({error:'confirmation_mismatch'});
+    return res.json({forgotten:true});
+  }
   const result=await transaction(async db=>{
-    const result=['ban','unban'].includes(action)
-      ? await db.query('UPDATE users SET banned=$2 WHERE id=$1 RETURNING id,banned,subscribed_until',[id,action==='ban'])
-      : await db.query('UPDATE users SET subscribed_until=$2 WHERE id=$1 RETURNING id,banned,subscribed_until',[id,action==='subscribe'?until:null]);
-    if(action==='ban') {
+    let result;
+    if (action === 'sign_out') {
+      result = await db.query('SELECT id,banned,subscribed_until FROM users WHERE id=$1 FOR UPDATE', [id]);
+    } else if (['ban', 'unban'].includes(action)) {
+      result = await db.query('UPDATE users SET banned=$2 WHERE id=$1 RETURNING id,banned,subscribed_until', [id, action === 'ban']);
+    } else {
+      result = await db.query('UPDATE users SET subscribed_until=$2 WHERE id=$1 RETURNING id,banned,subscribed_until', [id, action === 'subscribe' ? until : null]);
+    }
+    if (!result.rowCount) return null;
+    if (action === 'ban' || action === 'sign_out') {
       await db.query('DELETE FROM sessions WHERE user_id=$1',[id]);
       await db.query('DELETE FROM oauth_codes WHERE user_id=$1',[id]);
     }

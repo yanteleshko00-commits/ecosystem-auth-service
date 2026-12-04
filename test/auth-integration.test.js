@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import crypto from 'node:crypto';
 
-test('PostgreSQL: OTP lockout, OAuth session, usage and payment idempotency', {skip:process.env.RUN_AUTH_INTEGRATION!=='1',timeout:60000},async()=>{
+test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip:process.env.RUN_AUTH_INTEGRATION!=='1',timeout:60000},async()=>{
  const pepper=process.env.TOKEN_PEPPER;
  const key=process.env.NEXORA_SERVICE_API_KEY;
  const secret=process.env.NEXORA_CLIENT_SECRET;
  const webhook=process.env.PAYMENT_WEBHOOK_SECRET;
+ const consoleSecret=process.env.NEXORA_CONSOLE_SECRET||'local-integration-console-secret-only';
  const base=process.env.AUTH_PUBLIC_URL;
  const {pool}=await import('../src/db.js');
  const hash=s=>crypto.createHmac('sha256',pepper).update(s).digest('hex');
@@ -22,7 +23,7 @@ test('PostgreSQL: OTP lockout, OAuth session, usage and payment idempotency', {s
    const u=await pool.query("INSERT INTO users (name,email,password_hash,email_verified_at) VALUES ('CI test', $1,'not-used',NOW()) RETURNING id",[email]);
    uid=u.rows[0].id;
    await pool.query("INSERT INTO email_tokens (user_id,token_hash,purpose,expires_at) VALUES ($1,$2,'login',NOW()+INTERVAL '15 minutes')",[uid,hash('123456')]);
-   child=spawn(process.execPath,['src/server.js'],{env:process.env,stdio:'ignore'});
+   child=spawn(process.execPath,['src/server.js'],{env:{...process.env,NEXORA_CONSOLE_SECRET:consoleSecret},stdio:'ignore'});
    let ready=false;for(let i=0;i<50;i++){try{if((await fetch(base+'/health',{signal:AbortSignal.timeout(1000)})).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,200));}
    assert.equal(ready,true,'auth server must start');
    const freshEmail='password-'+crypto.randomUUID()+'@example.test',password='CI-password-123!';
@@ -82,6 +83,33 @@ test('PostgreSQL: OTP lockout, OAuth session, usage and payment idempotency', {s
    assert.equal((await call('/v1/internal/session/revoke',{userId:uid,sessionId:session},svc)).status,200);
    assert.equal((await call('/v1/internal/session/validate',{userId:uid,sessionId:session},svc)).status,401);
    assert.equal((await call('/v1/internal/usage/reserve',{...reservation,idempotencyKey:crypto.randomUUID()},svc)).status,404);
+
+   const adminHeaders={Authorization:'Bearer '+consoleSecret};
+   const adminPath='/v1/console/users';
+   const forget={id:uid,action:'forget',confirmation:email};
+   assert.equal((await call(adminPath,forget)).status,403);
+   assert.equal((await call(adminPath,{id:uid,action:'forget'},adminHeaders)).status,400);
+   assert.equal((await call(adminPath,{...forget,confirmation:freshEmail},adminHeaders)).status,409);
+   const otherSession=(await pool.query(
+     "INSERT INTO sessions(user_id,token_hash,expires_at) VALUES($1,$2,NOW()+INTERVAL '1 day') RETURNING id",
+     [uid,hash('session-'+crypto.randomUUID())]
+   )).rows[0].id;
+   assert.equal((await call(adminPath,{id:uid,action:'sign_out'},adminHeaders)).status,200);
+   assert.equal((await call('/v1/internal/session/validate',{userId:uid,sessionId:otherSession},svc)).status,401);
+   assert.equal((await pool.query('SELECT id FROM users WHERE id=$1',[uid])).rowCount,1);
+
+   await pool.query("INSERT INTO support_items(user_id,kind,title,body) VALUES($1,'note','CI account','synthetic')",[uid]);
+   await pool.query('INSERT INTO device_accounts(device_hash,user_id) VALUES($1,$2)',[hash('device-'+crypto.randomUUID()),uid]);
+   const rateKey=hash('auth-email\0'+email);
+   assert.equal((await pool.query('SELECT rate_key FROM security_rate_limits WHERE rate_key=$1',[rateKey])).rowCount,1);
+   assert.deepEqual(await call(adminPath,forget,adminHeaders),{status:200,data:{forgotten:true}});
+   assert.deepEqual(await call(adminPath,forget,adminHeaders),{status:200,data:{forgotten:true}});
+   assert.equal((await pool.query('SELECT id FROM users WHERE id=$1',[uid])).rowCount,0);
+   assert.equal((await pool.query('SELECT id FROM users WHERE id=$1',[unverifiedId])).rowCount,1);
+   for(const table of ['email_tokens','sessions','oauth_codes','usage_events','billing_events','support_items','device_accounts']){
+     assert.equal((await pool.query('SELECT user_id FROM '+table+' WHERE user_id=$1',[uid])).rowCount,0,table);
+   }
+   assert.equal((await pool.query('SELECT rate_key FROM security_rate_limits WHERE rate_key=$1',[rateKey])).rowCount,0);
  }finally{
    if(child){child.kill('SIGTERM');}
    if(unverifiedId)await pool.query('DELETE FROM users WHERE id=$1',[unverifiedId]);
