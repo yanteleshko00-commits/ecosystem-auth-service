@@ -23,6 +23,15 @@ const loginSchema = z.object({ email: z.string().email().max(254), password: z.s
 const emailSchema = z.object({ email: z.string().email().max(254) });
 const codeSchema = z.object({ email: z.string().email().max(254), code: z.string().regex(/^\d{6}$/) });
 const passwordSchema = z.string().min(8).max(128);
+const dummyPasswordHash = await hashPassword(randomToken());
+const registrationMessage = 'Если аккаунт ещё не подтверждён, код отправлен на почту. Подтвердите адрес, задав пароль через код.';
+async function sendActivationCode(userId,email) {
+  if (!await takePersistentRate(pool,'email-delivery',email,3,900)) return;
+  try {
+    const code = await createEmailToken(userId,'reset_password');
+    await sendCodeEmail({to:email,code,purpose:'reset_password'});
+  } catch(error) { console.error('Activation delivery failed:',error.code); }
+}
 
 function issueCookieSession(res, token) {
   setSessionCookie(res, token, sessionTtlSeconds);
@@ -61,13 +70,16 @@ async function consumeEmailToken(userId, code, purpose, db = pool) {
   return result.rows[0]?.matched === true;
 }
 
-async function makeSession(userId, res) {
+async function makeSession(userId, res, expectedHash = null) {
   const token = randomToken(48);
-  await pool.query(
-    'INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, NOW() + ($3 || \' seconds\')::interval)',
-    [userId, sha256(token), String(sessionTtlSeconds)]
-  );
-  issueCookieSession(res, token);
+  const created = await transaction(async db => {
+    const account = await db.query('SELECT password_hash FROM users WHERE id=$1 AND NOT banned AND email_verified_at IS NOT NULL FOR UPDATE',[userId]);
+    if (!account.rowCount || (expectedHash !== null && account.rows[0].password_hash !== expectedHash)) return false;
+    await db.query("INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1,$2,NOW()+($3 || ' seconds')::interval)",[userId,sha256(token),String(sessionTtlSeconds)]);
+    return true;
+  });
+  if (created) issueCookieSession(res, token);
+  return created;
 }
 
 router.get('/health', async (_req, res) => {
@@ -105,9 +117,11 @@ router.post('/v1/auth/register', requireSameOrigin, async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'invalid_registration_data' });
   const email = normalizeEmail(parsed.data.email);
   if(!await takePersistentRate(pool,'registration-ip',req.clientAddress,6,86400))return res.status(429).json({error:'registration_rate_limited',message:'Лимит регистраций с этого адреса. Повторите завтра.'});
-  const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+  const existing = await pool.query('SELECT id, email_verified_at, banned FROM users WHERE email = $1', [email]);
   if (existing.rowCount) {
-    return res.status(201).json({ ok: true, message: 'Если регистрация доступна, войдите с указанным паролем.' });
+    const user = existing.rows[0];
+    if (!user.email_verified_at && !user.banned) await sendActivationCode(user.id,email);
+    return res.status(201).json({ ok: true, message: registrationMessage });
   }
 
   // A long-lived, HttpOnly device cookie groups registrations from this browser.
@@ -144,14 +158,15 @@ router.post('/v1/auth/register', requireSameOrigin, async (req, res) => {
     );
     return { userId: inserted.rows[0].id };
   });
-  if(created.alreadyExists)return res.status(201).json({ok:true,message:'Если регистрация доступна, войдите с указанным паролем.'});
+  if(created.alreadyExists)return res.status(201).json({ok:true,message:registrationMessage});
   if (created.limitReached) {
     return res.status(429).json({
       error: 'device_account_limit',
       message: 'На одном устройстве можно создать не более 3 аккаунтов NEXORA ID. Войдите в существующий аккаунт.'
     });
   }
-  return res.status(201).json({ ok: true, message: 'Если регистрация доступна, войдите с указанным паролем.' });
+  await sendActivationCode(created.userId,email);
+  return res.status(201).json({ ok: true, message: registrationMessage });
 });
 
 router.post('/v1/auth/send-login-code', requireSameOrigin, async (req, res) => {
@@ -165,7 +180,7 @@ router.post('/v1/auth/send-login-code', requireSameOrigin, async (req, res) => {
   );
 
   // Do not reveal whether an email address has an account.
-  if (result.rowCount) {
+  if (result.rowCount && await takePersistentRate(pool,'email-delivery',email,3,900)) {
     const code = await createEmailToken(result.rows[0].id, 'login');
     try {
       await sendCodeEmail({ to: email, code, purpose: 'login' });
@@ -202,7 +217,7 @@ router.post('/v1/auth/verify-login-code', requireSameOrigin, async (req, res) =>
   );
   if (!verified) return res.status(400).json({ error: 'invalid_or_expired_code' });
 
-  await makeSession(user.rows[0].id, res);
+  if (!await makeSession(user.rows[0].id, res)) return res.status(401).json({error:'invalid_credentials'});
   return res.json({ ok: true, message: 'Вход в NEXORA ID выполнен.' });
 });
 
@@ -258,11 +273,13 @@ router.post('/v1/auth/login', requireSameOrigin, async (req, res) => {
   const email = normalizeEmail(parsed.data.email);
   const result = await pool.query('SELECT id, banned, password_hash, email_verified_at FROM users WHERE email = $1', [email]);
   const user = result.rows[0];
-  if (!user || !(await verifyPassword(user.password_hash, parsed.data.password))) {
+  const passwordMatches = await verifyPassword(user?.password_hash || dummyPasswordHash, parsed.data.password);
+  if (!user || !passwordMatches) {
     return res.status(401).json({ error: 'invalid_credentials', message: 'Неверный email или пароль.' });
   }
   if (user.banned) return res.status(403).json({error:'account_blocked'});
-  await makeSession(user.id, res);
+  if (!user.email_verified_at) return res.status(403).json({error:'email_not_verified',message:'Подтвердите email через восстановление пароля.'});
+  if (!await makeSession(user.id, res, user.password_hash)) return res.status(401).json({error:'invalid_credentials'});
   return res.json({ ok: true, message: 'Вход выполнен.' });
 });
 
@@ -304,8 +321,8 @@ router.post('/v1/auth/forgot-password', requireSameOrigin, async (req, res) => {
   const parsed = emailSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_email' });
   const email = normalizeEmail(parsed.data.email);
-  const result = await pool.query('SELECT id FROM users WHERE email = $1 AND email_verified_at IS NOT NULL AND NOT banned', [email]);
-  if (result.rowCount) {
+  const result = await pool.query('SELECT id FROM users WHERE email = $1 AND NOT banned', [email]);
+  if (result.rowCount && await takePersistentRate(pool,'email-delivery',email,3,900)) {
     const code = await createEmailToken(result.rows[0].id, 'reset_password');
     try {
       const receipt = await sendCodeEmail({ to: email, code, purpose: 'reset_password' });
@@ -328,14 +345,18 @@ router.post('/v1/auth/reset-password', requireSameOrigin, async (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_reset_data' });
   const email = normalizeEmail(parsed.data.email);
-  const user = await pool.query('SELECT id FROM users WHERE email = $1 AND email_verified_at IS NOT NULL AND NOT banned', [email]);
+  const user = await pool.query('SELECT id FROM users WHERE email = $1 AND NOT banned', [email]);
   if (!user.rowCount) return res.status(400).json({ error: 'invalid_or_expired_code' });
   const passwordHash = await hashPassword(parsed.data.newPassword);
   const changed = await transaction(async db => {
+    const locked = await db.query('SELECT id FROM users WHERE id=$1 AND NOT banned FOR UPDATE',[user.rows[0].id]);
+    if (!locked.rowCount) return false;
     const consumed = await consumeEmailToken(user.rows[0].id, parsed.data.code, 'reset_password', db);
     if (!consumed) return false;
     await db.query('UPDATE users SET password_hash = $1, email_verified_at = COALESCE(email_verified_at, NOW()), updated_at = NOW() WHERE id = $2', [passwordHash, user.rows[0].id]);
     await db.query('DELETE FROM sessions WHERE user_id = $1', [user.rows[0].id]);
+    await db.query('DELETE FROM oauth_codes WHERE user_id = $1', [user.rows[0].id]);
+    await db.query('UPDATE email_tokens SET used_at=NOW() WHERE user_id=$1 AND used_at IS NULL',[user.rows[0].id]);
     return true;
   });
   if (!changed) return res.status(400).json({ error: 'invalid_or_expired_code' });
@@ -401,7 +422,7 @@ router.post('/oauth/token', express.urlencoded({ extended: false }), async (req,
     const authCode = found.rows[0];
     if (!authCode || authCode.client_id !== client.clientId || authCode.redirect_uri !== body.redirect_uri || !timingSafeEqualText(authCode.code_challenge, challenge)) return null;
     await db.query('UPDATE oauth_codes SET used_at = NOW() WHERE id = $1', [authCode.id]);
-    const account = await db.query('SELECT id, name, email, free_requests_used, paid_credits, email_verified_at FROM users WHERE id = $1 AND NOT banned', [authCode.user_id]);
+    const account = await db.query('SELECT id, name, email, free_requests_used, paid_credits, email_verified_at FROM users WHERE id = $1 AND NOT banned AND email_verified_at IS NOT NULL', [authCode.user_id]);
     if (!account.rowCount || !authCode.session_id) return null;
     const live = await db.query('SELECT id FROM sessions WHERE id = $1 AND user_id = $2 AND expires_at > NOW()', [authCode.session_id, authCode.user_id]);
     return live.rowCount ? { ...account.rows[0], sessionId: authCode.session_id } : null;
@@ -418,7 +439,7 @@ router.get('/v1/internal/users/:userId/summary', requireService, async (req, res
   const parsedId = z.string().uuid().safeParse(req.params.userId);
   if (!parsedId.success) return res.status(400).json({ error: 'invalid_user_id' });
   const result = await pool.query(
-    'SELECT id, name, email, free_requests_used, paid_credits, subscribed_until FROM users WHERE id = $1 AND NOT banned',
+    'SELECT id, name, email, free_requests_used, paid_credits, subscribed_until FROM users WHERE id = $1 AND NOT banned AND email_verified_at IS NOT NULL',
     [parsedId.data]
   );
   if (!result.rowCount) return res.status(404).json({ error: 'user_not_found' });
@@ -443,7 +464,7 @@ router.post('/v1/internal/session/validate', requireService, async (req, res) =>
     `SELECT u.id, u.name, u.email, u.free_requests_used, u.paid_credits, u.subscribed_until
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = $1 AND u.id = $2 AND s.expires_at > NOW()
-         AND NOT u.banned`, [sessionId, userId]);
+         AND NOT u.banned AND u.email_verified_at IS NOT NULL`, [sessionId, userId]);
   if (!result.rowCount) return res.status(401).json({ error: 'invalid_session' });
   const u = result.rows[0];
   res.json({ user: { id: u.id, name: u.name, email: u.email },
@@ -474,7 +495,7 @@ router.post('/v1/internal/usage/reserve', requireService, async (req, res) => {
   const { userId, idempotencyKey } = parsed.data;
   const product=req.service.clientId==='projects-ian'?'project':(parsed.data.product||'argosha');
   const reservation = await transaction(async db => {
-    const account = await db.query('SELECT free_requests_used, paid_credits, subscribed_until > NOW() AS subscribed FROM users WHERE id = $1 AND NOT banned FOR UPDATE', [userId]);
+    const account = await db.query('SELECT free_requests_used, paid_credits, subscribed_until > NOW() AS subscribed FROM users WHERE id = $1 AND NOT banned AND email_verified_at IS NOT NULL FOR UPDATE', [userId]);
     if (!account.rowCount) return { notFound: true };
     if(parsed.data.sessionId){const live=await db.query('SELECT id FROM sessions WHERE id=$1 AND user_id=$2 AND expires_at>NOW()',[parsed.data.sessionId,userId]);if(!live.rowCount)return {notFound:true};}
     const existing = await db.query(
@@ -518,6 +539,9 @@ router.post('/v1/internal/usage/:reservationId/finalize', requireService, async 
     return res.status(400).json({ error: 'invalid_finalization' });
   }
   const result = await transaction(async db => {
+    const owner = await db.query('SELECT user_id FROM usage_events WHERE id=$1 AND service_id=$2',[req.params.reservationId,req.service.clientId]);
+    if (!owner.rowCount) return {notFound:true};
+    await db.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[owner.rows[0].user_id]);
     const eventResult = await db.query(
       `SELECT id, user_id, bucket, status FROM usage_events
         WHERE id = $1 AND service_id = $2 FOR UPDATE`,
