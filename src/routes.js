@@ -666,7 +666,7 @@ const projectOrigins=new Set(['https://vse-proekty-ian.onrender.com','https://vs
 router.get('/continue', (req,res)=>{
   res.set('Cache-Control','no-store');
   return res.redirect(302,process.env.NEXORA_RENDER_PROJECT_FLOW === '1'
-    ? 'https://vse-proekty-ian.onrender.com/auth/start' : '/workspace');
+    ? 'https://nexora-lobby.onrender.com/auth/start' : '/workspace');
 });
 router.get('/workspace',async(req,res)=>{res.set('Cache-Control','no-store');if(!await findSessionUser(req))return res.redirect('/login?next=%2Fworkspace');return res.sendFile(fileURLToPath(new URL('../public/workspace.html',import.meta.url)));});
 router.get('/v1/me/workspace',requireUser,async(req,res)=>{res.set('Cache-Control','no-store');const data=await pool.query('SELECT '+supportSelect+" FROM support_items WHERE user_id=$1 AND kind<>'note' ORDER BY created_at DESC LIMIT 100",[req.user.id]);res.json({items:data.rows,user:{name:req.user.name}});});
