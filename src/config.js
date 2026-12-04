@@ -36,7 +36,9 @@ const EnvSchema = z.object({
   PROJECTS_SERVICE_API_KEY: z.string().default(''),
   PROJECTS_REDIRECT_URI: z.string().url().default('https://vse-proekty-ian-1.onrender.com/auth/callback'),
   PAYMENT_WEBHOOK_SECRET: z.string().default(''),
-  TRUST_PROXY: z.string().default('false')
+  TRUST_PROXY: z.string().default('false'),
+  NEXORA_CONSOLE_SECRET: z.string().min(32).or(z.literal('')).default(''),
+  NEXORA_RENDER_PROJECT_FLOW: z.enum(['0','1']).default('0')
 });
 
 const parsed = EnvSchema.safeParse(process.env);
@@ -53,7 +55,7 @@ let clients = [];
 try {
   clients = z.array(ClientSchema).parse(JSON.parse(raw.OAUTH_CLIENTS_JSON));
 } catch {
-  console.warn('OAUTH_CLIENTS_JSON is not a valid JSON array; using explicitly configured OAuth clients.');
+  throw new Error('OAUTH_CLIENTS_JSON is not a valid OAuth client array.');
 }
 
 function addConfiguredClient(clientId, clientSecret, serviceApiKey, redirectUri) {
@@ -74,7 +76,7 @@ addConfiguredClient('nexora', raw.NEXORA_CLIENT_SECRET, raw.NEXORA_SERVICE_API_K
 addConfiguredClient('projects-ian', raw.PROJECTS_OAUTH_CLIENT_SECRET, raw.PROJECTS_SERVICE_API_KEY, raw.PROJECTS_REDIRECT_URI);
 
 // The Render payment pilot uses this exact project callback, while keeping existing OAuth clients intact.
-if (process.env.NEXORA_RENDER_PROJECT_FLOW === '1') {
+if (raw.NEXORA_RENDER_PROJECT_FLOW === '1') {
   const client = clients.find(c => c.clientId === 'projects-ian');
   const callback = 'https://vse-proekty-ian.onrender.com/auth/callback';
   if (client && !client.redirectUris.includes(callback)) client.redirectUris.push(callback);
