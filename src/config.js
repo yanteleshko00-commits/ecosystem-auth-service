@@ -78,6 +78,9 @@ if (process.env.NEXORA_RENDER_PROJECT_FLOW === '1') {
   const client = clients.find(c => c.clientId === 'projects-ian');
   const callback = 'https://vse-proekty-ian.onrender.com/auth/callback';
   if (client && !client.redirectUris.includes(callback)) client.redirectUris.push(callback);
+  const lobby = clients.find(c => c.clientId === 'nexora');
+  const lobbyCallback = 'https://nexora-lobby.onrender.com/auth/callback';
+  if (lobby && !lobby.redirectUris.includes(lobbyCallback)) lobby.redirectUris.push(lobbyCallback);
 }
 
 if (new Set(clients.map(c => c.clientId)).size !== clients.length) {
