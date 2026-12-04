@@ -1,7 +1,7 @@
 const $ = selector => document.querySelector(selector);
 const params = new URLSearchParams(location.search);
 const nextPath = (() => {
-  const value = params.get('next') || '/workspace';
+  const value = params.get('next') || '/continue';
   return value.startsWith('/') && !value.startsWith('//') && !value.includes('\\') ? value : '/';
 })();
 let mode = 'login';
