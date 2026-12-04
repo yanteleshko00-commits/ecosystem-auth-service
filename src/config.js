@@ -73,6 +73,13 @@ function addConfiguredClient(clientId, clientSecret, serviceApiKey, redirectUri)
 addConfiguredClient('nexora', raw.NEXORA_CLIENT_SECRET, raw.NEXORA_SERVICE_API_KEY, raw.NEXORA_REDIRECT_URI);
 addConfiguredClient('projects-ian', raw.PROJECTS_OAUTH_CLIENT_SECRET, raw.PROJECTS_SERVICE_API_KEY, raw.PROJECTS_REDIRECT_URI);
 
+// The Render payment pilot uses this exact project callback, while keeping existing OAuth clients intact.
+if (process.env.NEXORA_RENDER_PROJECT_FLOW === '1') {
+  const client = clients.find(c => c.clientId === 'projects-ian');
+  const callback = 'https://vse-proekty-ian.onrender.com/auth/callback';
+  if (client && !client.redirectUris.includes(callback)) client.redirectUris.push(callback);
+}
+
 if (new Set(clients.map(c => c.clientId)).size !== clients.length) {
   throw new Error('OAUTH_CLIENTS_JSON contains duplicate clientId values.');
 }
