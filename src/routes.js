@@ -107,7 +107,7 @@ router.post('/v1/auth/register', requireSameOrigin, async (req, res) => {
   if(!await takePersistentRate(pool,'registration-ip',req.clientAddress,6,86400))return res.status(429).json({error:'registration_rate_limited',message:'Лимит регистраций с этого адреса. Повторите завтра.'});
   const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
   if (existing.rowCount) {
-    return res.status(201).json({ ok: true, message: 'Если регистрация доступна, проверьте почту и введите код подтверждения.' });
+    return res.status(201).json({ ok: true, message: 'Если регистрация доступна, войдите с указанным паролем.' });
   }
 
   // A long-lived, HttpOnly device cookie groups registrations from this browser.
@@ -144,24 +144,14 @@ router.post('/v1/auth/register', requireSameOrigin, async (req, res) => {
     );
     return { userId: inserted.rows[0].id };
   });
-  if(created.alreadyExists)return res.status(201).json({ok:true,message:'Если регистрация доступна, проверьте почту и введите код подтверждения.'});
+  if(created.alreadyExists)return res.status(201).json({ok:true,message:'Если регистрация доступна, войдите с указанным паролем.'});
   if (created.limitReached) {
     return res.status(429).json({
       error: 'device_account_limit',
       message: 'На одном устройстве можно создать не более 3 аккаунтов NEXORA ID. Войдите в существующий аккаунт.'
     });
   }
-  const code = await createEmailToken(created.userId, 'verify_email');
-  try {
-    await sendCodeEmail({ to: email, code, purpose: 'verify_email' });
-  } catch (error) {
-    console.error('Registration email delivery failed:', {
-      code: error.code, httpStatus: error.httpStatus, smtpResponseCode: error.smtpResponseCode, message: error.message
-    });
-    // A uniform response prevents account enumeration through SMTP failures.
-    return res.status(201).json({ok:true,message:'Если регистрация доступна, проверьте почту и введите код подтверждения.'});
-  }
-  return res.status(201).json({ ok: true, message: 'Если регистрация доступна, проверьте почту и введите код подтверждения.' });
+  return res.status(201).json({ ok: true, message: 'Если регистрация доступна, войдите с указанным паролем.' });
 });
 
 router.post('/v1/auth/send-login-code', requireSameOrigin, async (req, res) => {
@@ -216,10 +206,11 @@ router.post('/v1/auth/verify-login-code', requireSameOrigin, async (req, res) =>
   return res.json({ ok: true, message: 'Вход в NEXORA ID выполнен.' });
 });
 
-router.post('/v1/auth/resend-verification', requireSameOrigin, async (req, res) => {
+router.post('/v1/auth/resend-verification', requireSameOrigin, requireUser, async (req, res) => {
   const parsed = emailSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_email' });
   const email = normalizeEmail(parsed.data.email);
+  if (email !== req.user.email) return res.status(403).json({ error: 'forbidden' });
   const user = await pool.query('SELECT id, email_verified_at FROM users WHERE email = $1', [email]);
   if (!user.rowCount || user.rows[0].email_verified_at) {
     return res.json({ ok: true, message: 'Если аккаунт требует подтверждения, письмо будет отправлено.' });
@@ -244,10 +235,11 @@ router.post('/v1/auth/resend-verification', requireSameOrigin, async (req, res) 
   return res.json({ ok: true, message: 'Код отправлен. Проверьте Входящие и Спам.' });
 });
 
-router.post('/v1/auth/verify-email', requireSameOrigin, async (req, res) => {
+router.post('/v1/auth/verify-email', requireSameOrigin, requireUser, async (req, res) => {
   const parsed = codeSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_verification_data' });
   const email = normalizeEmail(parsed.data.email);
+  if (email !== req.user.email) return res.status(403).json({ error: 'forbidden' });
   const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
   if (!user.rowCount) return res.status(400).json({ error: 'invalid_or_expired_code' });
   const verified = await transaction(async db => {
@@ -257,8 +249,7 @@ router.post('/v1/auth/verify-email', requireSameOrigin, async (req, res) => {
     return true;
   });
   if (!verified) return res.status(400).json({ error: 'invalid_or_expired_code' });
-  await makeSession(user.rows[0].id, res);
-  return res.json({ ok: true, message: 'Email подтверждён. Вход в NEXORA ID выполнен.' });
+  return res.json({ ok: true, message: 'Email подтверждён.' });
 });
 
 router.post('/v1/auth/login', requireSameOrigin, async (req, res) => {
@@ -271,7 +262,6 @@ router.post('/v1/auth/login', requireSameOrigin, async (req, res) => {
     return res.status(401).json({ error: 'invalid_credentials', message: 'Неверный email или пароль.' });
   }
   if (user.banned) return res.status(403).json({error:'account_blocked'});
-  if (!user.email_verified_at) return res.status(403).json({ error: 'email_not_verified', message: 'Сначала подтвердите email.' });
   await makeSession(user.id, res);
   return res.json({ ok: true, message: 'Вход выполнен.' });
 });
@@ -314,7 +304,7 @@ router.post('/v1/auth/forgot-password', requireSameOrigin, async (req, res) => {
   const parsed = emailSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_email' });
   const email = normalizeEmail(parsed.data.email);
-  const result = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+  const result = await pool.query('SELECT id FROM users WHERE email = $1 AND email_verified_at IS NOT NULL AND NOT banned', [email]);
   if (result.rowCount) {
     const code = await createEmailToken(result.rows[0].id, 'reset_password');
     try {
@@ -338,7 +328,7 @@ router.post('/v1/auth/reset-password', requireSameOrigin, async (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_reset_data' });
   const email = normalizeEmail(parsed.data.email);
-  const user = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+  const user = await pool.query('SELECT id FROM users WHERE email = $1 AND email_verified_at IS NOT NULL AND NOT banned', [email]);
   if (!user.rowCount) return res.status(400).json({ error: 'invalid_or_expired_code' });
   const passwordHash = await hashPassword(parsed.data.newPassword);
   const changed = await transaction(async db => {
@@ -453,7 +443,7 @@ router.post('/v1/internal/session/validate', requireService, async (req, res) =>
     `SELECT u.id, u.name, u.email, u.free_requests_used, u.paid_credits, u.subscribed_until
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = $1 AND u.id = $2 AND s.expires_at > NOW()
-         AND NOT u.banned AND u.email_verified_at IS NOT NULL`, [sessionId, userId]);
+         AND NOT u.banned`, [sessionId, userId]);
   if (!result.rowCount) return res.status(401).json({ error: 'invalid_session' });
   const u = result.rows[0];
   res.json({ user: { id: u.id, name: u.name, email: u.email },

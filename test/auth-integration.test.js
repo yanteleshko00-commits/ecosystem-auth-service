@@ -12,7 +12,7 @@ test('PostgreSQL: OTP lockout, OAuth session, usage and payment idempotency', {s
  const {pool}=await import('../src/db.js');
  const hash=s=>crypto.createHmac('sha256',pepper).update(s).digest('hex');
  const email='integration-'+crypto.randomUUID()+'@example.test';
- let uid,child;
+ let uid,unverifiedId,child;
  const call=async(path,body,headers={})=>{
    const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
    return {status:r.status,data:await r.json()};
@@ -25,6 +25,26 @@ test('PostgreSQL: OTP lockout, OAuth session, usage and payment idempotency', {s
    child=spawn(process.execPath,['src/server.js'],{env:process.env,stdio:'ignore'});
    let ready=false;for(let i=0;i<50;i++){try{if((await fetch(base+'/health',{signal:AbortSignal.timeout(1000)})).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,200));}
    assert.equal(ready,true,'auth server must start');
+   const freshEmail='password-'+crypto.randomUUID()+'@example.test',password='CI-password-123!';
+   const signup=await call('/v1/auth/register',{name:'Password CI',email:freshEmail,password});
+   assert.equal(signup.status,201);
+   const fresh=(await pool.query('SELECT id,email_verified_at FROM users WHERE email=$1',[freshEmail])).rows[0];
+   assert.ok(fresh);unverifiedId=fresh.id;assert.equal(fresh.email_verified_at,null);
+   assert.equal((await pool.query('SELECT COUNT(*)::int AS total FROM email_tokens WHERE user_id=$1',[unverifiedId])).rows[0].total,0);
+   assert.equal((await call('/v1/auth/login',{email:freshEmail,password:'wrong-password'})).status,401);
+   const loginResponse=await fetch(base+'/v1/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:freshEmail,password})});
+   assert.equal(loginResponse.status,200);
+   const cookie=loginResponse.headers.get('set-cookie').split(';')[0];
+   const account=await fetch(base+'/v1/me',{headers:{cookie}});
+   assert.equal(account.status,200);
+   const liveSession=(await pool.query('SELECT id FROM sessions WHERE user_id=$1',[unverifiedId])).rows[0].id;
+   assert.equal((await call('/v1/internal/session/validate',{userId:unverifiedId,sessionId:liveSession},svc)).status,200);
+   assert.equal((await call('/v1/auth/resend-verification',{email:freshEmail})).status,401);
+   assert.equal((await call('/v1/auth/forgot-password',{email:freshEmail})).status,200);
+   assert.equal((await pool.query('SELECT COUNT(*)::int AS total FROM email_tokens WHERE user_id=$1',[unverifiedId])).rows[0].total,0);
+   await pool.query('UPDATE users SET banned=true WHERE id=$1',[unverifiedId]);
+   assert.equal((await call('/v1/auth/login',{email:freshEmail,password})).status,403);
+   assert.equal((await call('/v1/internal/session/validate',{userId:unverifiedId,sessionId:liveSession},svc)).status,401);
    for(let i=0;i<5;i++)assert.equal((await call('/v1/auth/verify-login-code',{email,code:'000000'})).status,400);
    assert.equal((await call('/v1/auth/verify-login-code',{email,code:'123456'})).status,400);
    const locked=await pool.query("SELECT failed_attempts,used_at FROM email_tokens WHERE user_id=$1",[uid]);
@@ -64,6 +84,7 @@ test('PostgreSQL: OTP lockout, OAuth session, usage and payment idempotency', {s
    assert.equal((await call('/v1/internal/usage/reserve',{...reservation,idempotencyKey:crypto.randomUUID()},svc)).status,404);
  }finally{
    if(child){child.kill('SIGTERM');}
+   if(unverifiedId)await pool.query('DELETE FROM users WHERE id=$1',[unverifiedId]);
    if(uid)await pool.query('DELETE FROM users WHERE id=$1',[uid]);
    await pool.end();
  }
