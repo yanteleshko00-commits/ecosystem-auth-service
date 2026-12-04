@@ -32,7 +32,7 @@ function setMode(nextMode) {
   $('#heading').textContent = mode === 'login' ? 'Войти в NEXORA ID' : 'Создать NEXORA ID';
   $('#subheading').textContent = mode === 'login'
     ? 'Один аккаунт для всех сервисов. Войдите по email и паролю.'
-    : 'Создайте аккаунт без подтверждения почты.';
+    : 'Создайте аккаунт и подтвердите email кодом.';
   $('#name-field').classList.toggle('hidden', mode !== 'register');
   $('#name').required = mode === 'register';
   $('#password').minLength = mode === 'register' ? 8 : 6;
@@ -61,7 +61,13 @@ $('#auth-form').addEventListener('submit', async event => {
   submit.textContent = mode === 'login' ? 'Проверяем…' : 'Создаём аккаунт…';
   showMessage('');
   try {
-    if(mode === 'register') await post('/v1/auth/register',{name:$('#name').value.trim(),email,password});
+    if(mode === 'register') {
+      const data = await post('/v1/auth/register',{name:$('#name').value.trim(),email,password});
+      showMessage(data.message,true);
+      const code = prompt('Введите шестизначный код из письма:');
+      if (!code) { setMode('login'); showMessage('Для подтверждения используйте восстановление пароля.',true); return; }
+      await post('/v1/auth/reset-password',{email,code:code.trim(),newPassword:password});
+    }
     await post('/v1/auth/login',{email,password});
     location.assign(nextPath);
   } catch(error) {
