@@ -9,7 +9,7 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import { config } from './config.js';
-import { pool } from './db.js';
+import { pool, transaction } from './db.js';
 import { router } from './routes.js';
 import { validRateEmail, takePersistentRate } from './rate-limits.js';
 import { verifyEmailProvider } from './mailer.js';
@@ -47,12 +47,37 @@ app.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: 'draf
 app.use('/v1/auth', async (req,res,next)=>{
   const email=validRateEmail(req.body?.email);
   const ip=await takePersistentRate(pool,'auth-ip',req.clientAddress,100,900);
-  const account=ip&&(!email||await takePersistentRate(pool,'auth-email',email,20,900));
+  const account=ip&&(!email||await takePersistentRate(pool,'auth-ip-email',JSON.stringify([req.clientAddress,email]),20,900));
   if(!account)return res.status(429).set('Retry-After','900').json({error:'auth_rate_limited',message:'Слишком много попыток. Повторите позже.'});
   next();
 });
-const cleanup=setInterval(()=>pool.query("DELETE FROM security_rate_limits WHERE expires_at < NOW()").catch(e=>console.error('rate cleanup:',e.code)),3600000);
+// Serialize credit restoration with reserve/finalize using the same user-row lock.
+let cleaning = false;
+async function cleanupExpired() {
+  if (cleaning) return;
+  cleaning = true;
+  try {
+    const users = await pool.query("SELECT DISTINCT user_id FROM usage_events WHERE status='reserved' AND created_at < NOW()-INTERVAL '30 minutes' LIMIT 100");
+    for (const {user_id} of users.rows) {
+      await transaction(async db => {
+        const locked = await db.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[user_id]);
+        if (!locked.rowCount) return;
+        const expired = await db.query("UPDATE usage_events SET status='refunded',finalized_at=NOW() WHERE user_id=$1 AND status='reserved' AND created_at < NOW()-INTERVAL '30 minutes' RETURNING bucket",[user_id]);
+        const free=expired.rows.filter(row=>row.bucket==='free').length;
+        const paid=expired.rows.filter(row=>row.bucket==='paid').length;
+        if (free || paid) await db.query('UPDATE users SET free_requests_used=GREATEST(0,free_requests_used-$2),paid_credits=paid_credits+$3,updated_at=NOW() WHERE id=$1',[user_id,free,paid]);
+      });
+    }
+    await pool.query("DELETE FROM security_rate_limits WHERE expires_at < NOW()");
+    await pool.query("DELETE FROM email_tokens WHERE expires_at < NOW() OR used_at < NOW()-INTERVAL '1 day'");
+    await pool.query("DELETE FROM oauth_codes WHERE expires_at < NOW()");
+    await pool.query("DELETE FROM sessions WHERE expires_at < NOW()");
+  } catch(error) { console.error('expired data cleanup:',error.code); }
+  finally { cleaning = false; }
+}
+const cleanup=setInterval(()=>void cleanupExpired(),60000);
 cleanup.unref();
+void cleanupExpired();
 app.use((req,res,next)=>{if(!serveBrand(req,res,req.path,'NEXORA ID'))next();});
 // Public shell only: workspace and authentication API are not cached.
 app.use(async(req,res,next)=>{
