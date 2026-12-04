@@ -26,6 +26,18 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    child=spawn(process.execPath,['src/server.js'],{env:{...process.env,NEXORA_CONSOLE_SECRET:consoleSecret},stdio:'ignore'});
    let ready=false;for(let i=0;i<50;i++){try{if((await fetch(base+'/health',{signal:AbortSignal.timeout(1000)})).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,200));}
    assert.equal(ready,true,'auth server must start');
+   const {removeUnusedRegistration}=await import('../src/remove-unused-registration.js');
+   const {transaction}=await import('../src/db.js');
+   const maintenanceId=(await pool.query("INSERT INTO users(name,email,password_hash) VALUES ('Cleanup CI',$1,'test') RETURNING id",['cleanup-'+crypto.randomUUID()+'@example.test'])).rows[0].id;
+   try {
+     await pool.query('UPDATE users SET paid_credits=1 WHERE id=$1',[maintenanceId]);
+     assert.equal(await removeUnusedRegistration(transaction,maintenanceId),'protected');
+     await pool.query('UPDATE users SET paid_credits=0 WHERE id=$1',[maintenanceId]);
+     assert.equal(await removeUnusedRegistration(transaction,maintenanceId),'removed');
+     assert.equal(await removeUnusedRegistration(transaction,maintenanceId),'already_absent');
+     assert.equal((await pool.query('SELECT id FROM users WHERE id=$1',[uid])).rowCount,1);
+   } finally { await pool.query('DELETE FROM users WHERE id=$1',[maintenanceId]); }
+
    const freshEmail='password-'+crypto.randomUUID()+'@example.test',password='CI-password-123!';
    const signup=await call('/v1/auth/register',{name:'Password CI',email:freshEmail,password});
    assert.equal(signup.status,201);

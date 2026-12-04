@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { pool, transaction } from './db.js';
 
+import { removeUnusedRegistration } from './remove-unused-registration.js';
+
 const migrations = [
   '001_init.sql',
   '002_add_user_name.sql',
@@ -18,6 +20,8 @@ try {
     });
     console.log(`Database migration completed: ${migration}`);
   }
+  const cleanup = await removeUnusedRegistration(transaction, process.env.NEXORA_REMOVE_UNUSED_REGISTRATION_ID);
+  if (cleanup !== 'disabled') console.info('[registration-maintenance] '+cleanup);
 } catch (error) {
   console.error('Database migration failed:', error);
   process.exitCode = 1;
