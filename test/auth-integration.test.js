@@ -13,7 +13,7 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
  const {pool}=await import('../src/db.js');
  const hash=s=>crypto.createHmac('sha256',pepper).update(s).digest('hex');
  const email='integration-'+crypto.randomUUID()+'@example.test';
- let uid,unverifiedId,friendId,child;
+ let uid,unverifiedId,friendId,secondFriendId,child;
  const call=async(path,body,headers={})=>{
    const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
    return {status:r.status,data:await r.json()};
@@ -95,6 +95,13 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    assert.equal((await call('/v1/internal/payments/grant',friendPayment,payHeaders)).status,200);
    assert.equal((await call('/v1/internal/payments/grant',friendPayment,payHeaders)).data.duplicate,true);
    assert.equal((await call('/v1/internal/payments/grant',{...friendPayment,eventId:'yookassa:ci:'+crypto.randomUUID()},payHeaders)).status,200);
+   const publicInvite=await fetch(base+'/v1/referrals/'+qs.data.code);
+   assert.equal(publicInvite.status,200);assert.deepEqual(await publicInvite.json(),{name:'CI test'});
+   const secondEmail='friend2-'+crypto.randomUUID()+'@example.test';
+   assert.equal((await call('/v1/auth/register',{name:'Second referral CI',email:secondEmail,password,referralCode:qs.data.code})).status,201);
+   secondFriendId=(await pool.query('SELECT id FROM users WHERE email=$1',[secondEmail])).rows[0].id;
+   assert.equal((await call('/v1/auth/login',{email:secondEmail,password})).status,200);
+   assert.equal((await call('/v1/internal/payments/grant',{...friendPayment,userId:secondFriendId,eventId:'yookassa:ci:'+crypto.randomUUID()},payHeaders)).status,200);
    const finalQuests=await call('/v1/internal/quests',{...questBody,action:'status'},svc);
    assert.equal(finalQuests.data.earned,7);assert.equal(finalQuests.data.registrations,1);assert.equal(finalQuests.data.purchases,1);
    assert.equal((await pool.query('SELECT paid_credits FROM users WHERE id=$1',[uid])).rows[0].paid_credits,12);
@@ -130,6 +137,7 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    assert.equal((await pool.query('SELECT rate_key FROM security_rate_limits WHERE rate_key=$1',[rateKey])).rowCount,0);
  }finally{
    if(child){child.kill('SIGTERM');}
+   if(secondFriendId)await pool.query('DELETE FROM users WHERE id=$1',[secondFriendId]);
    if(friendId)await pool.query('DELETE FROM users WHERE id=$1',[friendId]);
    if(unverifiedId)await pool.query('DELETE FROM users WHERE id=$1',[unverifiedId]);
    if(uid)await pool.query('DELETE FROM users WHERE id=$1',[uid]);

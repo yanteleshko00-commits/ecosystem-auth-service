@@ -5,12 +5,13 @@ test('quest rewards are server-owned and repeated grants do not increase credits
  const events=new Set();let balance=0;
  const db={async query(sql,args){
    if(sql.startsWith('SELECT id FROM users'))return {rowCount:1};
+   if(sql.startsWith('SELECT 1 FROM quest_rewards'))return {rowCount:[...events].some(k=>k.startsWith(args.slice(0,2).join(':')+':'))?1:0};
    if(sql.startsWith('INSERT INTO quest_rewards')){const k=args.slice(0,3).join(':');if(events.has(k))return {rowCount:0};events.add(k);return {rowCount:1};}
    if(sql.startsWith('UPDATE users')){balance+=args[1];return {rowCount:1};}
    throw Error(sql);
  }};
  assert.deepEqual(rewardCredits,{install:1,telegram:2,referral_register:2,referral_purchase:3});
- for(const kind of Object.keys(rewardCredits)){assert.equal(await grantQuest(db,'u',kind,'once'),true);assert.equal(await grantQuest(db,'u',kind,'once'),false);}
+ for(const kind of Object.keys(rewardCredits)){assert.equal(await grantQuest(db,'u',kind,'once'),true);assert.equal(await grantQuest(db,'u',kind,'once'),false);assert.equal(await grantQuest(db,'u',kind,'another-friend'),false);}
  assert.equal(balance,8);
  await assert.rejects(grantQuest(db,'u','fake','once'));
 });
