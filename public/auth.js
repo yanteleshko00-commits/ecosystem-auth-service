@@ -118,3 +118,8 @@ function mapError(code) {
 }
 
 setMode(params.get('mode') === 'register' ? 'register' : 'login');
+
+if(referralCode){
+ const banner=$('#referral-banner');
+ if(banner){banner.hidden=false;banner.textContent='Проверяем приглашение…';requestJson('/v1/referrals/'+encodeURIComponent(referralCode)).then(data=>{banner.textContent='Вас пригласил '+String(data.name||'пользователь NEXORA');}).catch(()=>{banner.textContent='Приглашение не найдено или временно недоступно.';});}
+}
