@@ -452,6 +452,15 @@ router.post('/v1/internal/session/validate', requireService, async (req, res) =>
   res.json({ user: { id: u.id, name: u.name, email: u.email },
     usage: { freeRequestsUsed: u.free_requests_used, freeRequestsRemaining: Math.max(0, 3 - u.free_requests_used), paidCredits: u.paid_credits }, packages,subscription:subscriptionStatus(u.subscribed_until) });
 });
+// A public invitation exposes the display name only, never email or account IDs.
+router.get('/v1/referrals/:code',async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ const code=z.string().uuid().safeParse(req.params.code);
+ if(!code.success)return res.status(404).json({error:'not_found'});
+ const found=await pool.query('SELECT u.name FROM quest_referral_codes c JOIN users u ON u.id=c.user_id WHERE c.code=$1 AND NOT u.banned',[code.data]);
+ if(!found.rowCount)return res.status(404).json({error:'not_found'});
+ return res.json({name:found.rows[0].name});
+});
 // Only the trusted Lobby may request user quests. No client-supplied credit amounts.
 router.post('/v1/internal/quests',requireService,async(req,res)=>{
   if(req.service.clientId!=='nexora')return res.status(403).json({error:'forbidden'});
