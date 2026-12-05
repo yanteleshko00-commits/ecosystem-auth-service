@@ -5,8 +5,7 @@ const nextPath = (() => {
   return value.startsWith('/') && !value.startsWith('//') && !value.includes('\\') ? value : '/';
 })();
 const referralCode=(()=>{
- const next=new URL(nextPath,location.origin);
- const value=next.pathname==='/oauth/authorize'?next.searchParams.get('ref'):'';
+ const value=nextPath.startsWith('/oauth/authorize?')?new URLSearchParams(nextPath.slice('/oauth/authorize?'.length)).get('ref'):'';
  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value||'')?value:undefined;
 })();
 let mode = 'login';
