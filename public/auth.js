@@ -4,6 +4,10 @@ const nextPath = (() => {
   const value = params.get('next') || '/continue';
   return value.startsWith('/') && !value.startsWith('//') && !value.includes('\\') ? value : '/';
 })();
+const referralCode=(()=>{
+ const value=nextPath.startsWith('/oauth/authorize?')?new URLSearchParams(nextPath.slice('/oauth/authorize?'.length)).get('ref'):'';
+ return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value||'')?value:undefined;
+})();
 let mode = 'login';
 function showMessage(text, ok = false) {
   const node = $('#message');
@@ -61,7 +65,7 @@ $('#auth-form').addEventListener('submit', async event => {
   submit.textContent = mode === 'login' ? 'Проверяем…' : 'Создаём аккаунт…';
   showMessage('');
   try {
-    if(mode === 'register') await post('/v1/auth/register',{name:$('#name').value.trim(),email,password});
+    if(mode === 'register') await post('/v1/auth/register',{name:$('#name').value.trim(),email,password,...(referralCode?{referralCode}:{})});
     await post('/v1/auth/login',{email,password});
     location.assign(nextPath);
   } catch(error) {

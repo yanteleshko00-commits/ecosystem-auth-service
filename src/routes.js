@@ -15,11 +15,12 @@ import { packages, resolveUsageBucket, subscriptionStatus, reservationLimit, pro
 import { clearAccountRate, takePersistentRate } from './rate-limits.js';
 import { isIP } from 'node:net';
 import { consolePasskeys } from './console-passkeys.js';
+import {grantQuest,recordReferral,rewardReferral,questStatus} from './quests.js';
 
 export const router = express.Router();
 const codeTtlMinutes = 15;
 const sessionTtlSeconds = config.SESSION_TTL_DAYS * 86400;
-const registerSchema = z.object({ name: z.string().trim().min(1).max(60), email: z.string().email().max(254), password: z.string().min(8).max(128) });
+const registerSchema = z.object({ name: z.string().trim().min(1).max(60), email: z.string().email().max(254), password: z.string().min(8).max(128), referralCode:z.string().uuid().optional() });
 const loginSchema = z.object({ email: z.string().email().max(254), password: z.string().min(6).max(128) });
 const emailSchema = z.object({ email: z.string().email().max(254) });
 const codeSchema = z.object({ email: z.string().email().max(254), code: z.string().regex(/^\d{6}$/) });
@@ -64,10 +65,10 @@ async function consumeEmailToken(userId, code, purpose, db = pool) {
 
 async function makeSession(userId, res) {
   const token = randomToken(48);
-  await pool.query(
-    'INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, NOW() + ($3 || \' seconds\')::interval)',
-    [userId, sha256(token), String(sessionTtlSeconds)]
-  );
+  await transaction(async db=>{
+    await db.query('INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, NOW() + ($3 || \' seconds\')::interval)',[userId,sha256(token),String(sessionTtlSeconds)]);
+    await rewardReferral(db,userId,'referral_register');
+  });
   issueCookieSession(res, token);
 }
 
@@ -143,6 +144,7 @@ router.post('/v1/auth/register', requireSameOrigin, async (req, res) => {
       'INSERT INTO device_accounts (device_hash, user_id) VALUES ($1, $2)',
       [deviceHash, inserted.rows[0].id]
     );
+    await recordReferral(db,inserted.rows[0].id,parsed.data.referralCode,deviceHash);
     return { userId: inserted.rows[0].id };
   });
   if(created.alreadyExists)return res.status(201).json({ok:true,message:'Если регистрация доступна, войдите с указанным паролем.'});
@@ -450,6 +452,22 @@ router.post('/v1/internal/session/validate', requireService, async (req, res) =>
   res.json({ user: { id: u.id, name: u.name, email: u.email },
     usage: { freeRequestsUsed: u.free_requests_used, freeRequestsRemaining: Math.max(0, 3 - u.free_requests_used), paidCredits: u.paid_credits }, packages,subscription:subscriptionStatus(u.subscribed_until) });
 });
+// Only the trusted Lobby may request user quests. No client-supplied credit amounts.
+router.post('/v1/internal/quests',requireService,async(req,res)=>{
+  if(req.service.clientId!=='nexora')return res.status(403).json({error:'forbidden'});
+  const parsed=z.object({userId:z.string().uuid(),sessionId:z.string().uuid(),action:z.enum(['status','install','telegram'])}).safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'invalid_quest'});
+  const {userId,sessionId,action}=parsed.data;
+  const result=await transaction(async db=>{
+    const live=await db.query('SELECT u.id FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND u.id=$2 AND s.expires_at>now() AND NOT u.banned FOR UPDATE OF u',[sessionId,userId]);
+    if(!live.rowCount)return null;
+    const awarded=action==='status'?false:await grantQuest(db,userId,action,'once');
+    return {...await questStatus(db,userId),awarded};
+  });
+  res.set('Cache-Control','no-store');
+  if(!result)return res.status(401).json({error:'invalid_session'});
+  return res.json(result);
+});
 // Durable per-address admin throttle, shared by all instances and across restarts.
 router.post('/v1/internal/admin/attempt', requireService, async (req,res)=>{
   if(req.service.clientId!=='nexora')return res.status(403).json({error:'forbidden'});
@@ -559,6 +577,7 @@ router.post('/v1/internal/payments/grant', requirePaymentWebhook, async (req, re
     );
     if (!inserted.rowCount) return { duplicate: true };
     await db.query('UPDATE users SET paid_credits = paid_credits + $1, updated_at = NOW() WHERE id = $2', [pack.credits, parsed.data.userId]);
+    if(parsed.data.eventId.startsWith('yookassa:'))await rewardReferral(db,parsed.data.userId,'referral_purchase');
     return { duplicate: false, creditsGranted: pack.credits };
   });
   if (granted.notFound) return res.status(404).json({ error: 'user_not_found' });

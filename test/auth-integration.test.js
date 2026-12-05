@@ -13,7 +13,7 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
  const {pool}=await import('../src/db.js');
  const hash=s=>crypto.createHmac('sha256',pepper).update(s).digest('hex');
  const email='integration-'+crypto.randomUUID()+'@example.test';
- let uid,unverifiedId,child;
+ let uid,unverifiedId,friendId,child;
  const call=async(path,body,headers={})=>{
    const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
    return {status:r.status,data:await r.json()};
@@ -80,6 +80,24 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    assert.equal((await call('/v1/internal/usage/reserve',{userId:uid,sessionId:session,idempotencyKey:crypto.randomUUID(),product:'game'},svc)).status,429);
    for(const r of reserved)assert.equal((await call('/v1/internal/usage/'+r.data.reservationId+'/finalize',{outcome:'success'},svc)).status,200);
    const after=await pool.query('SELECT paid_credits FROM users WHERE id=$1',[uid]);assert.equal(after.rows[0].paid_credits,5);
+   const questBody={userId:uid,sessionId:session};
+   const qs=await call('/v1/internal/quests',{...questBody,action:'status'},svc);
+   assert.equal(qs.status,200);assert.ok(qs.data.code);
+   assert.equal((await call('/v1/internal/quests',{...questBody,action:'telegram'})).status,401);
+   const claims=await Promise.all([1,2,3].map(()=>call('/v1/internal/quests',{...questBody,action:'telegram'},svc)));
+   assert.equal(claims.filter(r=>r.data.awarded===true).length,1);
+   const friendEmail='friend-'+crypto.randomUUID()+'@example.test';
+   assert.equal((await call('/v1/auth/register',{name:'Referral CI',email:friendEmail,password,referralCode:qs.data.code})).status,201);
+   friendId=(await pool.query('SELECT id FROM users WHERE email=$1',[friendEmail])).rows[0].id;
+   assert.equal((await call('/v1/auth/login',{email:friendEmail,password})).status,200);
+   assert.equal((await call('/v1/auth/login',{email:friendEmail,password})).status,200);
+   const friendPayment={eventId:'yookassa:ci:'+crypto.randomUUID(),userId:friendId,packageId:'mini',amountRub:99};
+   assert.equal((await call('/v1/internal/payments/grant',friendPayment,payHeaders)).status,200);
+   assert.equal((await call('/v1/internal/payments/grant',friendPayment,payHeaders)).data.duplicate,true);
+   assert.equal((await call('/v1/internal/payments/grant',{...friendPayment,eventId:'yookassa:ci:'+crypto.randomUUID()},payHeaders)).status,200);
+   const finalQuests=await call('/v1/internal/quests',{...questBody,action:'status'},svc);
+   assert.equal(finalQuests.data.earned,7);assert.equal(finalQuests.data.registrations,1);assert.equal(finalQuests.data.purchases,1);
+   assert.equal((await pool.query('SELECT paid_credits FROM users WHERE id=$1',[uid])).rows[0].paid_credits,12);
    assert.equal((await call('/v1/internal/session/revoke',{userId:uid,sessionId:session},svc)).status,200);
    assert.equal((await call('/v1/internal/session/validate',{userId:uid,sessionId:session},svc)).status,401);
    assert.equal((await call('/v1/internal/usage/reserve',{...reservation,idempotencyKey:crypto.randomUUID()},svc)).status,404);
@@ -112,6 +130,7 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    assert.equal((await pool.query('SELECT rate_key FROM security_rate_limits WHERE rate_key=$1',[rateKey])).rowCount,0);
  }finally{
    if(child){child.kill('SIGTERM');}
+   if(friendId)await pool.query('DELETE FROM users WHERE id=$1',[friendId]);
    if(unverifiedId)await pool.query('DELETE FROM users WHERE id=$1',[unverifiedId]);
    if(uid)await pool.query('DELETE FROM users WHERE id=$1',[uid]);
    await pool.end();
