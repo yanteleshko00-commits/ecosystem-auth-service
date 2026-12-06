@@ -20,18 +20,22 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    return {status:r.status,data:await r.json()};
  };
  const svc={'x-service-id':'nexora','x-service-api-key':key};
- async function telegramLogin(telegramId,name,referralCode=null,checkReplay=false){
+ async function telegramLogin(telegramId,name,referralCode=null,checkReplay=false,automatic=false){
    const challenge=crypto.randomBytes(24).toString('base64url'),browser=crypto.randomBytes(32).toString('base64url');
    challengeHashes.push(hash(challenge));
-   await pool.query("INSERT INTO telegram_login_challenges(challenge_hash,browser_hash,device_hash,referral_code,expires_at) VALUES($1,$2,$3,$4,NOW()+INTERVAL '10 minutes')",[hash(challenge),hash(browser),hash(crypto.randomUUID()),referralCode]);
+   await pool.query("INSERT INTO telegram_login_challenges(challenge_hash,browser_hash,device_hash,referral_code,expires_at,qr_login) VALUES($1,$2,$3,$4,NOW()+INTERVAL '10 minutes',$5)",[hash(challenge),hash(browser),hash(crypto.randomUUID()),referralCode,automatic]);
    const body={challenge,telegramId,name};
+   const headers={cookie:'nexora_tg_login='+browser};
+   if(automatic)assert.equal((await call('/v1/auth/telegram/finish',{automatic:true},headers)).status,202);
    assert.equal((await call('/v1/internal/telegram-login/confirm',body)).status,401);
    const proof=await call('/v1/internal/telegram-login/confirm',body,svc);
    assert.equal(proof.status,200);assert.match(proof.data.code,/^\d{6}$/);
-   const headers={cookie:'nexora_tg_login='+browser};
+   assert.equal(proof.data.automatic,automatic);
+   if(!automatic)assert.equal((await call('/v1/auth/telegram/finish',{automatic:true},headers)).status,400);
    assert.equal((await call('/v1/auth/telegram/finish',{code:'12345678'},headers)).status,400);
-   assert.equal((await call('/v1/auth/telegram/finish',{code:proof.data.code},headers)).status,200);
-   if(checkReplay)assert.equal((await call('/v1/auth/telegram/finish',{code:proof.data.code},headers)).status,400);
+   const finish=automatic?{automatic:true}:{code:proof.data.code};
+   assert.equal((await call('/v1/auth/telegram/finish',finish,headers)).status,200);
+   if(checkReplay)assert.equal((await call('/v1/auth/telegram/finish',finish,headers)).status,400);
    return (await pool.query('SELECT id FROM users WHERE telegram_user_id=$1',[String(telegramId)])).rows[0].id;
  }
  try{
@@ -106,7 +110,7 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    const claims=await Promise.all([1,2,3].map(()=>call('/v1/internal/quests',{...questBody,action:'telegram'},svc)));
    assert.equal(claims.filter(r=>r.data.awarded===true).length,1);
    const friendTelegramId=crypto.randomInt(1000000000,2000000000);
-   friendId=await telegramLogin(friendTelegramId,'Referral CI',qs.data.code,true);
+   friendId=await telegramLogin(friendTelegramId,'Referral CI',qs.data.code,true,true);
    assert.equal(await telegramLogin(friendTelegramId,'Referral CI'),friendId);
    const friendPayment={eventId:'yookassa:ci:'+crypto.randomUUID(),userId:friendId,packageId:'mini',amountRub:99};
    assert.equal((await call('/v1/internal/payments/grant',friendPayment,payHeaders)).status,200);
