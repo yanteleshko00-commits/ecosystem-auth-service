@@ -200,6 +200,24 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
      assert.equal((await call('/v1/internal/usage/'+event.data.reservationId+'/finalize',{outcome:'failure'},svc)).status,200);
    }
    assert.deepEqual(await accountBonus(),{paid_credits:paidBefore,bonus_generations:bonusBefore});
+   // Account corrections are transactional, never touch purchased credits and replay safely.
+   const correction={kind:'debit',title:'Корректировка бонусов',credits:'3',body:'Synthetic duplicate correction',requestId:crypto.randomUUID()};
+   assert.equal((await call(workspace,correction)).status,403);
+   const corrected=await call(workspace,correction,adminHeaders);
+   assert.equal(corrected.status,201);assert.equal(corrected.data.debitConfirmed,true);
+   assert.deepEqual(await accountBonus(),{paid_credits:paidBefore,bonus_generations:(BigInt(bonusBefore)-3n).toString()});
+   assert.equal((await call(workspace,correction,adminHeaders)).status,200);
+   assert.equal((await call(workspace,{...correction,credits:'4'},adminHeaders)).status,409);
+   assert.equal((await call(workspace,{...correction,credits:(BigInt(bonusBefore)+1n).toString(),requestId:crypto.randomUUID()},adminHeaders)).status,409);
+   assert.deepEqual(await accountBonus(),{paid_credits:paidBefore,bonus_generations:(BigInt(bonusBefore)-3n).toString()});
+   const notice={kind:'announcement',title:'Объявление NEXORA',body:'Synthetic test announcement'};
+   assert.equal((await call(workspace,notice,adminHeaders)).status,201);
+   assert.equal((await call(workspace,notice,adminHeaders)).status,429);
+   const noticeIdentity={userId:secondFriendId,sessionId:friendSession};
+   assert.equal((await call('/v1/internal/account-announcement',noticeIdentity)).status,401);
+   const fetched=await call('/v1/internal/account-announcement',noticeIdentity,svc);
+   assert.equal(fetched.status,200);assert.equal(fetched.data.announcement.body,notice.body);
+   assert.equal((await call('/v1/internal/account-announcement',{userId:uid,sessionId:friendSession},svc)).status,401);
    const forget={id:uid,action:'forget',confirmation:email};
    assert.equal((await call(adminPath,forget)).status,403);
    assert.equal((await call(adminPath,{id:uid,action:'forget'},adminHeaders)).status,400);
