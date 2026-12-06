@@ -181,10 +181,10 @@ function snowPhysics(parent,onCollect){
   if(lavaMass>=ERUPTION_MASS&&now>=eruptionReadyAt){
    lavaMass=0;eruptionUntil=now+8000;eruptionReadyAt=now+15000;
    heat.classList.add('nxw-erupting');for(const j of jobs)if(j.kind==='snowman'){j.emotion='shock';j.emotionUntil=j.age+2;j.hopUntil=j.age+.65;}
-   updateLavaMeter();wake();
+   updateLavaMeter();
   }
  }
- function scheduleEruption(){clearTimeout(eruptionTimer);const now=Date.now();let next=eruptionUntil>now?eruptionUntil:Infinity;if(lavaMass>=ERUPTION_MASS&&eruptionReadyAt>now)next=Math.min(next,eruptionReadyAt);if(Number.isFinite(next))eruptionTimer=setTimeout(()=>{eruptionTick();scheduleEruption();},Math.max(1,next-now));}
+ function scheduleEruption(){clearTimeout(eruptionTimer);const now=Date.now();let next=eruptionUntil>now?eruptionUntil:Infinity;if(lavaMass>=ERUPTION_MASS&&eruptionReadyAt>now)next=Math.min(next,eruptionReadyAt);if(Number.isFinite(next))eruptionTimer=setTimeout(()=>{eruptionTick();scheduleEruption();wake();},Math.max(1,next-now));}
  function registerMelt(mass){lavaMass=Math.min(Number.MAX_VALUE,lavaMass+mass);updateLavaMeter();eruptionTick();scheduleEruption();}
  function steamAt(x,mass=1){
   if(!(mass>0)||!Number.isFinite(mass))return;
@@ -199,7 +199,6 @@ function snowPhysics(parent,onCollect){
    let nearest=steam[0],dist=Infinity;for(const p of steam){const d=Math.abs(p.x-px)+Math.abs(p.y-parcel.y)*2;if(d<dist){dist=d;nearest=p;}}
    const total=Math.min(Number.MAX_VALUE,nearest.mass+part),weight=part/total;nearest.x+=(px-nearest.x)*weight;nearest.mass=total;
   }
-  wake();
  }
  function paintSteam(dt){
   const docHeight=Math.max(h,lavaY()+scrollTop);
