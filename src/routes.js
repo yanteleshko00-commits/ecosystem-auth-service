@@ -619,12 +619,26 @@ router.post('/v1/internal/winter/grant', requirePaymentWebhook, async(req,res)=>
  if(result.conflict)return res.status(409).json({error:'payment_conflict'});
  return res.json({ok:true});
 });
+router.post('/v1/internal/winter/promo',requireService,async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(req.service.clientId!=='nexora')return res.status(403).json({error:'forbidden'});
+ const parsed=z.object({userId:z.string().uuid(),sessionId:z.string().uuid(),code:z.string().trim().min(1).max(24)}).safeParse(req.body);
+ if(!parsed.success)return res.status(400).json({error:'invalid_request'});
+ const {userId,sessionId,code}=parsed.data;
+ const session=await pool.query('SELECT u.id FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1 AND s.id=$2 AND s.expires_at>NOW() AND NOT u.banned',[userId,sessionId]);
+ if(!session.rowCount)return res.status(401).json({error:'invalid_session'});
+ if(!await takePersistentRate(pool,'winter-promo',userId,5,900))return res.status(429).json({error:'too_many_attempts'});
+ const expected=process.env.NEXORA_WINTER_PROMO_CODE;
+ if(!expected||!timingSafeEqualText(sha256(code),sha256(expected)))return res.status(403).json({error:'invalid_promo'});
+ await pool.query('INSERT INTO winter_promo_grants(user_id) VALUES($1) ON CONFLICT DO NOTHING',[userId]);
+ return res.json({unlocked:true});
+});
 router.post('/v1/internal/winter/access',requireService,async(req,res)=>{
  res.set('Cache-Control','no-store');
  const parsed=z.object({userId:z.string().uuid(),sessionId:z.string().uuid()}).safeParse(req.body);
  if(!parsed.success)return res.status(401).json({error:'invalid_session'});
  const {userId,sessionId}=parsed.data;
- const result=await pool.query('SELECT EXISTS(SELECT 1 FROM winter_payment_events w WHERE w.user_id=u.id) AS unlocked FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1 AND s.id=$2 AND s.expires_at>NOW() AND NOT u.banned',[userId,sessionId]);
+ const result=await pool.query('SELECT (EXISTS(SELECT 1 FROM winter_payment_events w WHERE w.user_id=u.id) OR EXISTS(SELECT 1 FROM winter_promo_grants p WHERE p.user_id=u.id)) AS unlocked FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1 AND s.id=$2 AND s.expires_at>NOW() AND NOT u.banned',[userId,sessionId]);
  if(!result.rowCount)return res.status(401).json({error:'invalid_session'});
  return res.json({unlocked:result.rows[0].unlocked===true});
 });
