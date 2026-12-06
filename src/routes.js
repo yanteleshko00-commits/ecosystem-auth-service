@@ -653,6 +653,35 @@ router.post('/v1/internal/usage/:reservationId/finalize', requireService, async 
   return res.json(result);
 });
 
+// Separate one-time winter access, never credited as generation packages.
+router.post('/v1/internal/winter/grant', requirePaymentWebhook, async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ const schema=z.object({eventId:z.string().regex(/^yookassa:\d+:[a-f0-9-]{36}$/i),userId:z.string().uuid(),amountRub:z.literal(149)});
+ const parsed=schema.safeParse(req.body);
+ if(!parsed.success)return res.status(400).json({error:'invalid_winter_payment'});
+ const {eventId,userId}=parsed.data;
+ const result=await transaction(async db=>{
+  const u=await db.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[userId]);
+  if(!u.rowCount)return {missing:true};
+  await db.query('INSERT INTO winter_payment_events(id,user_id,amount_rub) VALUES($1,$2,149) ON CONFLICT(id) DO NOTHING',[eventId,userId]);
+  const event=await db.query('SELECT user_id FROM winter_payment_events WHERE id=$1',[eventId]);
+  if(event.rows[0]?.user_id!==userId)return {conflict:true};
+  return {ok:true};
+ });
+ if(result.missing)return res.status(404).json({error:'user_not_found'});
+ if(result.conflict)return res.status(409).json({error:'payment_conflict'});
+ return res.json({ok:true});
+});
+router.post('/v1/internal/winter/access',requireService,async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ const parsed=z.object({userId:z.string().uuid(),sessionId:z.string().uuid()}).safeParse(req.body);
+ if(!parsed.success)return res.status(401).json({error:'invalid_session'});
+ const {userId,sessionId}=parsed.data;
+ const result=await pool.query('SELECT EXISTS(SELECT 1 FROM winter_payment_events w WHERE w.user_id=u.id) AS unlocked FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1 AND s.id=$2 AND s.expires_at>NOW() AND NOT u.banned',[userId,sessionId]);
+ if(!result.rowCount)return res.status(401).json({error:'invalid_session'});
+ return res.json({unlocked:result.rows[0].unlocked===true});
+});
+
 router.post('/v1/internal/payments/grant', requirePaymentWebhook, async (req, res) => {
   const schema = z.object({ eventId: z.string().min(8).max(200), userId: z.string().uuid(), packageId: z.enum(['mini', 'pro', 'max']), amountRub: z.number().int().positive() });
   const parsed = schema.safeParse(req.body);
