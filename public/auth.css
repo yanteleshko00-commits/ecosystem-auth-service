@@ -66,3 +66,10 @@ input:focus{border-color:var(--nx-accent);box-shadow:0 0 0 3px rgba(92,72,214,.1
 /* Desktop: keep long registration forms reachable on short laptop windows. */
 @media screen and (min-width:1000px){body{align-items:safe center;min-height:100vh;min-height:100dvh}.shell{min-width:0}.panel{width:100%;overflow-wrap:anywhere}.verify-modal{overflow-y:auto;align-items:safe center}.verify-modal-card{min-width:0;max-height:calc(100vh - 36px);max-height:calc(100dvh - 36px);overflow-y:auto}.email-row{min-width:0}.email-row input{min-width:0}.verify-email-button{white-space:normal}}
 @media screen and (min-width:1000px) and (max-height:760px){body{align-items:start;padding-block:20px}.shell{margin-block:auto}.panel{padding:24px 30px}.verify-modal-card{padding:24px}}
+
+/* NEXORA account surfaces */
+:root {background:#f6f5f7;color:#171717}
+body {background:#f6f5f7}
+.panel {background:#fff;border:1px solid #ddd;border-radius:20px;box-shadow:none;backdrop-filter:none}
+h1 {font-size:clamp(30px,5vw,45px);line-height:1.06;letter-spacing:-.05em}
+:where(button,a,input,select,textarea):focus-visible {outline:2px solid #1a56db;outline-offset:3px}
