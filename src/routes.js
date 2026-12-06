@@ -151,10 +151,11 @@ router.post('/v1/internal/telegram-login/confirm',requireService,async(req,res)=
 router.post('/v1/internal/telegram/session',requireService,async(req,res)=>{
  res.set('Cache-Control','no-store');
  if(req.service?.clientId!=='nexora')return res.status(403).json({error:'forbidden'});
- const parsed=z.object({telegramId:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).safeParse(req.body);
+ const parsed=z.object({telegramId:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),updateId:z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)}).safeParse(req.body);
  if(!parsed.success)return res.status(400).json({error:'invalid_telegram_id'});
  const telegramId=String(parsed.data.telegramId);
  if(!await takePersistentRate(pool,'telegram-bot-session',telegramId,30,3600))return res.status(429).json({error:'rate_limited'});
+ if(!await takePersistentRate(pool,'telegram-bot-update',telegramId+':'+parsed.data.updateId,1,86400))return res.status(409).json({error:'duplicate_update'});
  const result=await transaction(async db=>{
   const u=(await db.query('SELECT id,name,email,free_requests_used,paid_credits,bonus_generations,unlimited_generations,subscribed_until,banned FROM users WHERE telegram_user_id=$1 FOR UPDATE',[telegramId])).rows[0];
   if(!u||u.banned)return null;
@@ -205,12 +206,14 @@ router.post('/v1/internal/telegram-link/finish',requireService,async(req,res)=>{
  if(!p.success)return res.status(400).json({error:'invalid_telegram_code'});
  const {userId,sessionId,challenge,code}=p.data;
  const r=await transaction(async db=>{
-  const c=(await db.query('SELECT * FROM telegram_link_challenges WHERE challenge_hash=$1 AND user_id=$2 AND session_id=$3 AND used_at IS NULL AND expires_at>NOW() AND attempts<5 FOR UPDATE',[sha256(challenge),userId,sessionId])).rows[0];
-  if(!c||!c.proof_hash||!c.telegram_user_id)return {error:'invalid_telegram_code'};
-  if(!timingSafeEqualText(c.proof_hash,sha256(code))){await db.query('UPDATE telegram_link_challenges SET attempts=attempts+1 WHERE challenge_hash=$1',[c.challenge_hash]);return {error:'invalid_telegram_code'};}
-  await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['telegram:'+c.telegram_user_id]);
+  const pre=(await db.query('SELECT telegram_user_id FROM telegram_link_challenges WHERE challenge_hash=$1 AND user_id=$2 AND session_id=$3 AND used_at IS NULL AND expires_at>NOW() AND attempts<5',[sha256(challenge),userId,sessionId])).rows[0];
+  if(!pre?.telegram_user_id)return {error:'invalid_telegram_code'};
+  await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['telegram:'+pre.telegram_user_id]);
   const u=await liveLinkUser(db,userId,sessionId);
   if(!u)return {error:'invalid_session'};
+  const c=(await db.query('SELECT * FROM telegram_link_challenges WHERE challenge_hash=$1 AND user_id=$2 AND session_id=$3 AND used_at IS NULL AND expires_at>NOW() AND attempts<5 FOR UPDATE',[sha256(challenge),userId,sessionId])).rows[0];
+  if(!c||!c.proof_hash||c.telegram_user_id!==pre.telegram_user_id)return {error:'invalid_telegram_code'};
+  if(!timingSafeEqualText(c.proof_hash,sha256(code))){await db.query('UPDATE telegram_link_challenges SET attempts=attempts+1 WHERE challenge_hash=$1',[c.challenge_hash]);return {error:'invalid_telegram_code'};}
   const other=(await db.query('SELECT id FROM users WHERE telegram_user_id=$1',[c.telegram_user_id])).rows[0];
   if((other&&other.id!==u.id)||(u.telegram_user_id&&u.telegram_user_id!==c.telegram_user_id)){
    await db.query('UPDATE telegram_link_challenges SET used_at=NOW() WHERE challenge_hash=$1',[c.challenge_hash]);
