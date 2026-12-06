@@ -161,35 +161,55 @@ function snowPhysics(parent,onCollect){
  function clearSnowmen(){for(let i=jobs.length-1;i>=0;i--)if(jobs[i].kind==='snowman'){jobs[i].el?.remove();jobs.splice(i,1);}}
  function advance(j,dt){
   j.age+=dt;
-  const moving=j.kind==='tractor',floor=h-8,lo=18,hi=Math.max(lo,w-18);
+  const moving=j.kind==='tractor',floor=h-8,lo=18,hi=Math.max(lo,w-18),span=hi-lo;
   const clip=x=>Math.max(lo,Math.min(hi,x));
   const rate=base=>Math.min(Number.MAX_VALUE,base*speed);
-  const travel=(x,dir,v,t)=>clip(x+dir*Math.min(w+36,v*t));
-  if(j.onFloor){j.y=floor;j.vy=0;if(moving)j.x=travel(j.x,j.dir,rate(105),dt);return;}
+  function reflect(x,dir,distance){
+   if(!span||!distance)return {x:clip(x),dir};
+   const u=dir===1?clip(x)-lo:2*span-(clip(x)-lo);
+   const p=(u+distance%(2*span))%(2*span);
+   return p<span?{x:lo+p,dir:1}:{x:hi-(p-span),dir:-1};
+  }
+  if(j.onFloor){j.y=floor;j.vy=0;if(moving){const q=reflect(j.x,j.dir,rate(105)*dt);j.x=q.x;j.dir=q.dir;}return;}
   let departed=null,remaining=dt;
   if(j.ground){
    const s=j.ground,r=s.el.getBoundingClientRect();s.r=r;
    if(!s.el.isConnected||!s.el.getClientRects().length||j.x<r.left-1||j.x>r.right+1||Math.abs(j.y-r.top)>24){departed=s;j.ground=null;j.vy=0;j.vx=moving?j.dir*rate(75):0;}
    else{
     j.y=r.top;j.vx=moving?j.dir*rate(105):0;
-    const oldX=j.x,next=travel(j.x,j.dir,Math.abs(j.vx),dt);
-    const edge=j.dir===1?r.right:r.left;
-    if(next>=r.left&&next<=r.right){j.x=next;if(moving)scrape(j,s,oldX,j.x);if(moving&&j.mass>=14){const n=Math.floor(j.mass/14);j.mass-=n*14;onCollect(n);}return;}
-    const edgeX=clip(edge);j.x=edgeX;if(moving)scrape(j,s,oldX,edgeX);
-    remaining=Math.max(0,dt-Math.abs(edgeX-oldX)/Math.max(Number.MIN_VALUE,Math.abs(j.vx)));
-    departed=s;j.ground=null;j.vy=0;j.vx=moving?j.dir*rate(75):0;
+    const v=Math.abs(j.vx);
+    if(!moving||!v)return;
+    const left=Math.max(lo,r.left),right=Math.min(hi,r.right);
+    if(left<=lo&&right>=hi){
+     const dist=v*dt,old=j.x,dir=j.dir,q=reflect(old,dir,dist),edge=dir===1?hi:lo;
+     if(dist>=span*2){scrape(j,s,lo,hi);j.dir=-dir;scrape(j,s,hi,lo);}
+     else if(dist>=Math.abs(edge-old)){scrape(j,s,old,edge);j.dir=q.dir;scrape(j,s,edge,q.x);}
+     else scrape(j,s,old,q.x);
+     j.x=q.x;j.dir=q.dir;remaining=0;
+    }else{
+     // At most one wall reflection before leaving a finite platform.
+     for(let k=0;k<2&&remaining>0;k++){
+      const edge=j.dir===1?right:left,old=j.x,d=Math.max(0,Math.abs(edge-old)),t=d/v;
+      if(t>remaining){j.x=clip(old+j.dir*v*remaining);scrape(j,s,old,j.x);remaining=0;break;}
+      j.x=edge;scrape(j,s,old,edge);remaining=Math.max(0,remaining-t);
+      if((j.dir===1&&edge===hi)||(j.dir===-1&&edge===lo)){j.dir*=-1;continue;}
+      departed=s;j.ground=null;j.vy=0;j.vx=j.dir*rate(75);break;
+     }
+    }
+    if(j.ground){if(j.mass>=14){const n=Math.floor(j.mass/14);j.mass-=n*14;onCollect(n);}return;}
    }
   }
   const oldX=j.x,oldY=j.y;
   if(moving&&j.vx!==0)j.vx=j.dir*rate(75);
-  const airX=t=>travel(oldX,Math.sign(j.vx),Math.abs(j.vx),t);
-  j.x=airX(remaining);
-  const oldVy=j.vy;j.vy=Math.min(900,j.vy+760*remaining);j.y+=j.vy*remaining;
+  const air=t=>reflect(oldX,j.dir,Math.abs(j.vx)*t);
+  const dest=air(remaining);j.x=dest.x;
+  j.vy=Math.min(900,j.vy+760*remaining);j.y+=j.vy*remaining;
   if(j.y>=oldY){
-   let best=null,impact=Infinity,impactX=j.x;
-   for(const s of visible){if(s===departed)continue;const r=s.r;if(oldY>r.top+1||j.y<r.top)continue;const t=Math.max(0,Math.min(1,(r.top-oldY)/Math.max(.001,j.y-oldY)));const x=airX(remaining*t);if(x<r.left||x>r.right)continue;if(t<impact){impact=t;impactX=x;best=s;}}
-   if(best){j.y=best.r.top;j.x=impactX;j.vy=0;j.ground=best;if(moving)scrape(j,best,j.x,j.x);return;}
+   let best=null,impact=Infinity,impactState=dest;
+   for(const s of visible){if(s===departed)continue;const r=s.r;if(oldY>r.top+1||j.y<r.top)continue;const t=Math.max(0,Math.min(1,(r.top-oldY)/Math.max(.001,j.y-oldY)));const q=air(remaining*t);if(q.x<r.left||q.x>r.right)continue;if(t<impact){impact=t;impactState=q;best=s;}}
+   if(best){j.y=best.r.top;j.x=impactState.x;j.dir=impactState.dir;j.vy=0;j.ground=best;if(moving)scrape(j,best,j.x,j.x);return;}
   }
+  j.dir=dest.dir;
   if(j.y>=floor){j.y=floor;j.vy=0;j.ground=null;j.onFloor=true;if(moving&&j.mass>=14){const n=Math.floor(j.mass/14);j.mass-=n*14;onCollect(n);}}
  }
  function renderSnowman(j){
