@@ -7,7 +7,7 @@ const activeKey='nx-winter-active-session-2026';
 function rememberActive(value){try{if(value)sessionStorage.setItem(activeKey,'1');else sessionStorage.removeItem(activeKey);}catch{}}
 function restoreActive(){try{return sessionStorage.getItem(activeKey)==='1';}catch{return false;}}
 async function refreshAccess(){try{const r=await fetch('/api/winter/access',{credentials:'same-origin',cache:'no-store'});const d=await r.json();paidAccess=r.ok&&d.unlocked===true;}catch{paidAccess=false;}return paidAccess;}
-const allowed=()=>paidAccess;
+const allowed=()=>{try{return paidAccess||preview||sessionStorage.getItem('nx-winter-preview-2026')==='1';}catch{return paidAccess||preview;}};
 const reduce=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 const palette=['#ffd184','#ff9e92','#a6e5bb','#b6ddff','#f9efcc'];
 const page=location.pathname+' '+document.title;
@@ -555,9 +555,9 @@ function init(){
  launcher=btn(dock,'❄','nxw-launch');launcher.setAttribute('aria-label','Открыть зимнее меню');launcher.setAttribute('aria-expanded','false');
  const form=make('form','nxw-code',dock);form.hidden=true;
  const label=make('label','',form,'Промокод зимнего ивента'),input=make('input','',label);input.type='text';input.inputMode='numeric';input.autocomplete='off';input.maxLength=24;
- const buyLink=make('a','nxw-small',form,'Купить ранний доступ · 150 ₽');buyLink.href='https://nexora-lobby.onrender.com/#nx-secret-protocol';const apply=btn(form,'Применить','nxw-small');apply.type='submit';const message=make('p','',form);message.setAttribute('role','status');
+ const buyLink=make('a','nxw-small',form,'Купить ранний доступ · 149 ₽');buyLink.href='https://nexora-lobby.onrender.com/#nx-secret-protocol';const apply=btn(form,'Применить','nxw-small');apply.type='submit';const message=make('p','',form);message.setAttribute('role','status');
  launcher.addEventListener('click',e=>{if(!e.isTrusted)return;if(layer){setExpanded(!expanded);return;}form.hidden=!form.hidden;launcher.setAttribute('aria-expanded',String(!form.hidden));if(!form.hidden&&allowed()){form.hidden=true;enable();setExpanded(true);}});
- form.addEventListener('submit',e=>{e.preventDefault();message.textContent='Доступ только после оплаты.';});
+ form.addEventListener('submit',e=>{e.preventDefault();if(!e.isTrusted)return;if(input.value.trim()!=='67'){message.textContent='Промокод не найден.';return;}preview=true;try{sessionStorage.setItem('nx-winter-preview-2026','1');}catch{}message.textContent='Промокод принят. Нажмите снежинку ещё раз для запуска.';form.hidden=true;launcher.setAttribute('aria-expanded','false');});
 }
 window.NexoraWinter2026={enable,disable,refreshAccess,isActive:()=>Boolean(layer)};
 window.addEventListener('pagehide',()=>disable(true));window.addEventListener('pageshow',e=>{if(e.persisted&&restoreActive())void refreshAccess().then(()=>{if(allowed())enable();});});
