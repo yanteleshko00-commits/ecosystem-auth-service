@@ -165,6 +165,63 @@ router.post('/v1/internal/telegram/session',requireService,async(req,res)=>{
  if(!result)return res.status(401).json({error:'telegram_account_not_linked'});
  return res.json(result);
 });
+// Link an existing web account only after proof of both its live session
+// and control of the Telegram account. Never silently merge distinct users.
+const linkSessionSchema=z.object({userId:z.string().uuid(),sessionId:z.string().uuid()});
+async function liveLinkUser(db,userId,sessionId){
+ return (await db.query('SELECT u.id,u.telegram_user_id FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.id=$1 AND s.id=$2 AND s.expires_at>NOW() AND NOT u.banned FOR UPDATE OF u',[userId,sessionId])).rows[0];
+}
+router.post('/v1/internal/telegram-link/start',requireService,async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(req.service?.clientId!=='nexora')return res.status(403).json({error:'forbidden'});
+ const p=linkSessionSchema.safeParse(req.body);
+ if(!p.success)return res.status(400).json({error:'invalid_session'});
+ if(!await takePersistentRate(pool,'telegram-link-start',p.data.userId,5,600))return res.status(429).json({error:'rate_limited'});
+ const r=await transaction(async db=>{
+  const u=await liveLinkUser(db,p.data.userId,p.data.sessionId);
+  if(!u)return null;
+  if(u.telegram_user_id)return {alreadyLinked:true};
+  const challenge=randomToken(24);
+  await db.query("DELETE FROM telegram_link_challenges WHERE expires_at<NOW()-INTERVAL '1 hour' OR (user_id=$1 AND used_at IS NULL)",[u.id]);
+  await db.query("INSERT INTO telegram_link_challenges(challenge_hash,user_id,session_id,expires_at) VALUES($1,$2,$3,NOW()+INTERVAL '10 minutes')",[sha256(challenge),u.id,p.data.sessionId]);
+  return {challenge,expiresIn:600};
+ });
+ return r?res.json(r):res.status(401).json({error:'invalid_session'});
+});
+router.post('/v1/internal/telegram-link/confirm',requireService,async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(req.service?.clientId!=='nexora')return res.status(403).json({error:'forbidden'});
+ const {challenge,telegramId}=req.body||{};
+ if(typeof challenge!=='string'||!telegramChallengePattern.test(challenge)||!Number.isSafeInteger(telegramId)||telegramId<=0)return res.status(400).json({error:'invalid_challenge'});
+ if(!await takePersistentRate(pool,'telegram-link-confirm',String(telegramId),10,600))return res.status(429).json({error:'rate_limited'});
+ const code=String(crypto.randomInt(100000,1000000));
+ const r=await pool.query("UPDATE telegram_link_challenges c SET telegram_user_id=$2,proof_hash=$3 WHERE challenge_hash=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5 AND (c.telegram_user_id IS NULL OR c.telegram_user_id=$2) AND EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=c.session_id AND s.user_id=c.user_id AND s.expires_at>NOW() AND NOT u.banned AND u.telegram_user_id IS NULL) RETURNING challenge_hash",[sha256(challenge),String(telegramId),sha256(code)]);
+ return r.rowCount?res.json({code}):res.status(400).json({error:'invalid_challenge'});
+});
+router.post('/v1/internal/telegram-link/finish',requireService,async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(req.service?.clientId!=='nexora')return res.status(403).json({error:'forbidden'});
+ const p=linkSessionSchema.extend({challenge:z.string().regex(telegramChallengePattern),code:z.string().regex(telegramProofPattern)}).safeParse(req.body);
+ if(!p.success)return res.status(400).json({error:'invalid_telegram_code'});
+ const {userId,sessionId,challenge,code}=p.data;
+ const r=await transaction(async db=>{
+  const c=(await db.query('SELECT * FROM telegram_link_challenges WHERE challenge_hash=$1 AND user_id=$2 AND session_id=$3 AND used_at IS NULL AND expires_at>NOW() AND attempts<5 FOR UPDATE',[sha256(challenge),userId,sessionId])).rows[0];
+  if(!c||!c.proof_hash||!c.telegram_user_id)return {error:'invalid_telegram_code'};
+  if(!timingSafeEqualText(c.proof_hash,sha256(code))){await db.query('UPDATE telegram_link_challenges SET attempts=attempts+1 WHERE challenge_hash=$1',[c.challenge_hash]);return {error:'invalid_telegram_code'};}
+  await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['telegram:'+c.telegram_user_id]);
+  const u=await liveLinkUser(db,userId,sessionId);
+  if(!u)return {error:'invalid_session'};
+  const other=(await db.query('SELECT id FROM users WHERE telegram_user_id=$1',[c.telegram_user_id])).rows[0];
+  if((other&&other.id!==u.id)||(u.telegram_user_id&&u.telegram_user_id!==c.telegram_user_id)){
+   await db.query('UPDATE telegram_link_challenges SET used_at=NOW() WHERE challenge_hash=$1',[c.challenge_hash]);
+   return {error:'telegram_already_linked'};
+  }
+  await db.query('UPDATE users SET telegram_user_id=$1 WHERE id=$2',[c.telegram_user_id,u.id]);
+  await db.query('UPDATE telegram_link_challenges SET used_at=NOW() WHERE challenge_hash=$1',[c.challenge_hash]);
+  return {ok:true};
+ });
+ return r.error?res.status(r.error==='invalid_session'?401:r.error==='telegram_already_linked'?409:400).json(r):res.json(r);
+});
 router.post('/v1/auth/telegram/finish',requireSameOrigin,async(req,res)=>{
  res.set('Cache-Control','no-store');
  const browser=req.cookies?.[telegramCookie],code=req.body?.code;
