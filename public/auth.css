@@ -74,3 +74,9 @@ body {background:var(--nx-auth-bg)}
 @media (prefers-color-scheme:dark) {:root {--nx-auth-bg:#171322}}
 h1 {font-size:clamp(30px,5vw,45px);line-height:1.06;letter-spacing:-.05em}
 :where(button,a,input,select,textarea):focus-visible {outline:2px solid #1a56db;outline-offset:3px}
+
+/* NEXORA winter 2026: passive seasonal details on sign-in and account pages. */
+body:before{content:"";position:fixed;z-index:2000;pointer-events:none;top:0;left:0;right:0;height:22px;background:radial-gradient(ellipse at 9px 5px,#ffe1a0 0 2px,#e6a14f55 3px,transparent 7px) 0 0/76px 22px repeat-x,radial-gradient(ellipse at 28px 8px,#b6e0c3 0 2px,#67bf8f55 3px,transparent 7px) 0 0/76px 22px repeat-x,radial-gradient(ellipse at 47px 8px,#f2a6a0 0 2px,#ea8c7355 3px,transparent 7px) 0 0/76px 22px repeat-x,radial-gradient(ellipse at 66px 5px,#badfff 0 2px,#77aef355 3px,transparent 7px) 0 0/76px 22px repeat-x}
+body:after{content:"";position:fixed;inset:0;pointer-events:none;z-index:1999;background-image:radial-gradient(circle,#b8d7e9aa 0 1.4px,transparent 2.4px),radial-gradient(circle,#d2e7f4aa 0 1px,transparent 2px);background-size:139px 181px,211px 267px;background-position:0 0,46px 62px;animation:nx-auth-snow 23s linear infinite;opacity:.65}
+@keyframes nx-auth-snow{to{background-position:0 181px,46px 329px}}
+@media(prefers-reduced-motion:reduce){body:after{display:none}}
