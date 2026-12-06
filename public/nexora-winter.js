@@ -158,7 +158,7 @@ function snowPhysics(parent,onCollect){
  const cv=document.createElement('canvas');cv.className='nxw-snowcanvas';parent.appendChild(cv);
  const ctx=cv.getContext('2d',{alpha:true});if(!ctx)return {stop(){},choose(){},cancel(){}};
  const capPortal=document.createElement('div');capPortal.className='nxw-roof-snow';capPortal.setAttribute('aria-hidden','true');document.body.appendChild(capPortal);
- const surfaces=new Map(),particles=[],jobs=[],powder=[],balls=[],mounds=[],steam=[],bursts=[],debris=[];let lavaTop=Infinity,surfaceId=0;
+ const surfaces=new Map(),particles=[],jobs=[],powder=[],balls=[],mounds=[],steam=[],bursts=[],debris=[],touchWaves=[];let press=null;let lavaTop=Infinity,surfaceId=0;
  const lava=make('div','nxw-lava',parent);lava.setAttribute('aria-hidden','true');let visible=[],w=1,h=1,dpr=1,frame=0,last=0,scanAt=-Infinity,spawn=0,stopped=false,placing=false,targets=null,ghost=null,tractorButton=null,drag=null,modeButton=null,staticTimer=0,facing=1,speed=1,scrollLeft=window.scrollX||0,scrollTop=window.scrollY||0;
  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
  let mobile=innerWidth<760||matchMedia('(pointer:coarse)').matches,limit=mobile?40:90,frameStep=1000/30,zoom=1,drawCost=0,layoutPending=false,gesture=false,capCursor=0;const slowDevice=(navigator.hardwareConcurrency||4)<=4;
@@ -282,33 +282,64 @@ function snowPhysics(parent,onCollect){
   const r=s.r,x=dir>0?r.right+2:r.left-2,y=r.top+edgeY(s,dir>0?r.width:0)-roofDepth(s,r.width*k/31);
   particles.push({x,y,v:25,r:Math.max(1.3,Math.min(4,Math.sqrt(amount))),drift:dir*38,phase:0,snowMass:amount*snowFactor(s),fromSurface:s,falling:true});return true;
  }
- function pushSnow(s,x,dx){
-  if(Math.abs(dx)<.3||!s.r.width)return 0;
-  const center=Math.round((x-s.r.left)/s.r.width*31),dir=dx>0?1:-1,reach=Math.max(1,Math.min(4,Math.ceil(13/s.r.width*32)));let moved=0;
-  for(let k=center+(dir>0?reach:-reach);dir>0?k>=center-reach:k<=center+reach;k-=dir){
-   if(k<0||k>=32)continue;let amount=Math.min(s.bins[k]*.48,Math.abs(dx)*.14*(1-Math.abs(k-center)/(reach+1)));if(amount<=.02)continue;
-   const dest=k+dir*2;
-   if(dest<0||dest>=32){if(!spill(s,k,amount,dir))continue;}
+ function snowPuff(x,y,dx,energy){
+  if(reducedMotion)return;
+  const count=Math.min(slowDevice?7:13,Math.max(3,Math.round(energy/3)));
+  for(let i=0;i<count&&powder.length<(slowDevice?48:96);i++){const sign=dx===0?(i%2?1:-1):Math.sign(dx);powder.push({x:x+(Math.random()-.5)*12,y:y-2-Math.random()*5,vx:sign*(35+Math.random()*Math.min(180,energy*5)),vy:-45-Math.random()*Math.min(150,energy*4),age:0,r:1+Math.random()*2.5});}
+ }
+ function pushSnow(s,x,dx,power=1,radial=false){
+  if(!s.r.width||(!radial&&Math.abs(dx)<.3))return 0;
+  const center=Math.max(0,Math.min(31,Math.round((x-s.r.left)/s.r.width*31))),dir=dx<0?-1:1,reach=Math.max(2,Math.min(9,Math.ceil((radial?48:35)/s.r.width*32))),old=Array.from(s.bins);let moved=0;
+  for(let k=Math.max(0,center-reach);k<=Math.min(31,center+reach);k++){
+   const weight=1-Math.abs(k-center)/(reach+1),direction=radial?(k<center?-1:k>center?1:dir):dir;
+   const amount=Math.min(old[k]*Math.min(.94,weight*(radial?.92:.72)*power),s.bins[k],Math.max(1,Math.abs(dx))*power*weight*1.35);
+   if(amount<.015)continue;
+   const dest=k+direction*Math.max(2,Math.round((radial?4:3)*Math.min(2,power)));
+   if(dest<0||dest>=32){if(!spill(s,k,amount,direction))continue;}
    else{s.bins[dest]+=amount;}
    s.bins[k]-=amount;moved+=amount;
   }
-  if(moved>0){s.dirty=true;s.relaxing=true;if(!reducedMotion&&powder.length<80)powder.push({x,y:s.r.top+edgeY(s,Math.max(0,Math.min(s.r.width,x-s.r.left)))-roofDepth(s,Math.max(0,Math.min(s.r.width,x-s.r.left))),vx:dir*42,vy:-15,age:0});}
+  if(moved>0){s.dirty=true;s.relaxing=true;snowPuff(x,snowTop(s,x),radial?0:dx,Math.min(40,moved+Math.abs(dx)*.35));}
   return moved;
  }
+ function brushBlocked(e){return stopped||scrolling||gesture||placing||drag||e.isPrimary===false||Boolean(e.target?.closest?.('#nxw-yard,.nxw-launcher,.nxw-placement,input,textarea,select,[contenteditable=true]'));}
  function brushMove(e){
-  if(stopped||scrolling||gesture||placing||drag||e.target?.closest?.('#nxw-yard,.nxw-launcher,.nxw-placement,input,textarea,select,button,[contenteditable=true]')){pointer=null;pendingBrush=null;return;}
-  if(e.pointerType==='touch'&&e.buttons===0&&e.pressure===0){pointer=null;return;}
+  if(brushBlocked(e)){pointer=null;pendingBrush=null;return;}
+  if(press&&press.id===e.pointerId&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>12)press.moved=true;
+  if(e.pointerType==='touch')return;
   const next={x:e.clientX,y:e.clientY,id:e.pointerId};
-  if(pointer&&pointer.id===next.id){const dx=next.x-pointer.x,dy=next.y-pointer.y;if(Math.hypot(dx,dy)>.6)pendingBrush={x:next.x,y:next.y,dx:Math.max(-45,Math.min(45,(pendingBrush?.dx||0)+dx)),dy:Math.max(-45,Math.min(45,(pendingBrush?.dy||0)+dy))};}
+  if(pointer&&pointer.id===next.id){const dx=next.x-pointer.x,dy=next.y-pointer.y;if(Math.hypot(dx,dy)>.5){const from=pendingBrush||{fromX:pointer.x,fromY:pointer.y};pendingBrush={fromX:from.fromX,fromY:from.fromY,x:next.x,y:next.y,dx:Math.max(-110,Math.min(110,next.x-from.fromX)),dy:Math.max(-110,Math.min(110,next.y-from.fromY)),pressed:Boolean(e.buttons)};}}
   pointer=next;if(!reducedMotion)for(const m of jobs){if(m.kind==='snowman'&&Math.hypot(m.x-next.x,m.y-35-next.y)<75&&m.age>(m.greetAfter||0)){m.greetAfter=m.age+3;m.waveUntil=m.age+1.6;m.look=next.x<m.x?-1:1;m.emotionUntil=m.age+1.6;m.emotion='happy';m.hopUntil=m.age+.65;}}if(pendingBrush)wake();
  }
- function clearBrush(){pointer=null;pendingBrush=null;}
+ function brushDown(e){if(brushBlocked(e)||e.button!==0)return;press={id:e.pointerId,x:e.clientX,y:e.clientY,moved:false};if(e.pointerType!=='touch'){tapSnow(e.clientX,e.clientY);press=null;}}
+ function brushUp(e){const p=press;press=null;if(p&&p.id===e.pointerId&&!p.moved&&!brushBlocked(e)&&Math.hypot(e.clientX-p.x,e.clientY-p.y)<14)tapSnow(e.clientX,e.clientY);clearBrush();}
+ function clearBrush(){pointer=null;pendingBrush=null;press=null;}
+ function nearestSnow(x,y,radius){
+  let best=null,dist=Infinity;
+  for(const s of visible){const r=s.r;if(x<r.left-radius||x>r.right+radius)continue;const local=Math.max(r.left,Math.min(r.right,x)),top=snowTop(s,local),bottom=r.top+edgeY(s,local-r.left);if(y<top-radius||y>bottom+radius||Math.max(...s.bins)<.05)continue;const d=Math.hypot(x-local,y-Math.max(top,Math.min(bottom,y)));if(d<dist){dist=d;best=s;}}
+  return best;
+ }
+ function impulse(x,y,dx,dy,power,radial){
+  const reach=radial?100:64,force=radial?310:180;
+  for(const p of particles){const ax=p.x-x,ay=p.y-y,d=Math.hypot(ax,ay);if(d>=reach)continue;const f=(1-d/reach)*force*power;const direction=radial?(ax<0?-1:1):(dx<0?-1:1);p.kickX=Math.max(-550,Math.min(550,(p.kickX||0)+direction*f));p.kickY=Math.max(-350,Math.min(200,(p.kickY||0)+(radial?-f*.75:Math.max(-1,Math.min(1,dy/30))*f*.45)));}
+  for(const b of balls){const d=Math.hypot(b.x-x,b.y-y);if(d>reach+ballRadius(b.mass))continue;const f=(1-d/(reach+ballRadius(b.mass)))*force*power;b.vx=Math.max(-550,Math.min(550,b.vx+(radial?(b.x<x?-1:1):(dx<0?-1:1))*f));if(radial&&f>60){b.ground=null;b.vy=-Math.min(200,f*.5);b.fallStart=b.y+ballRadius(b.mass);}}
+ }
+ function tapSnow(x,y){
+  if(reducedMotion)return;
+  const s=nearestSnow(x,y,46);if(s){const local=Math.max(s.r.left,Math.min(s.r.right,x));pushSnow(s,local,36,1.8,true);renderCardCap(s,lightTheme);}
+  impulse(x,y,0,-1,1.3,true);snowPuff(x,y,0,28);if(touchWaves.length>=5)touchWaves.shift();touchWaves.push({x,y,age:0});
+  for(const m of jobs)if(m.kind==='snowman'&&Math.hypot(m.x-x,m.y-35-y)<100){m.emotion='happy';m.emotionUntil=m.age+1.6;m.hopUntil=m.age+.65;m.waveUntil=m.age+1.6;m.look=x<m.x?-1:1;}
+  wake();
+ }
  function applyBrush(){
   const q=pendingBrush;pendingBrush=null;if(!q)return;
-  let best=null,dist=Infinity;
-  for(const s of visible){const r=s.r;if(q.x<r.left-7||q.x>r.right+7)continue;const local=Math.max(0,Math.min(r.width,q.x-r.left)),top=r.top+edgeY(s,local)-roofDepth(s,local),bottom=r.top+edgeY(s,local);if(q.y<top-13||q.y>bottom+8||Math.max(...s.bins)<.3)continue;const d=Math.abs(q.y-top);if(d<dist){dist=d;best=s;}}
-  if(best){const dir=Math.abs(q.dx)>.3?q.dx:(q.x-best.r.left<best.r.width/2?-1:1)*Math.abs(q.dy)*.85;pushSnow(best,q.x,dir);}
+  const len=Math.hypot(q.x-q.fromX,q.y-q.fromY),steps=Math.max(1,Math.min(9,Math.ceil(len/24))),power=q.pressed?1.7:Math.min(1.45,.75+len/90),dir=Math.abs(q.dx)>.3?q.dx:(q.dy<0?-1:1)*Math.abs(q.dy);
+  const changed=new Set();
+  for(let i=1;i<=steps;i++){const t=i/steps,x=q.fromX+(q.x-q.fromX)*t,y=q.fromY+(q.y-q.fromY)*t,s=nearestSnow(x,y,30);if(s){const local=Math.max(s.r.left,Math.min(s.r.right,x));if(pushSnow(s,local,dir/steps,power)>0)changed.add(s);}}
+  for(const s of changed)renderCardCap(s,lightTheme);
+  impulse(q.x,q.y,q.dx,q.dy,power,false);
  }
+ function paintTouchWaves(dt){for(let i=touchWaves.length-1;i>=0;i--){const p=touchWaves[i];p.age+=dt;if(p.age>.48){touchWaves.splice(i,1);continue;}const t=p.age/.48;ctx.globalAlpha=(1-t)*.65;ctx.strokeStyle=isLight()?'#77a8cb':'#e5f7ff';ctx.lineWidth=2*(1-t)+.4;ctx.beginPath();ctx.arc(p.x,p.y,8+t*52,0,Math.PI*2);ctx.stroke();}ctx.globalAlpha=1;}
  function surfaceAt(x,y){return visible.filter(s=>x>=s.r.left&&x<=s.r.right&&y>=s.r.top-20&&y<=s.r.bottom).sort((a,b)=>a.r.width*a.r.height-b.r.width*b.r.height)[0];}
  function capHeight(s,x){const i=Math.max(0,Math.min(31,Math.floor((x-s.r.left)/s.r.width*32)));return visualDepth(s.bins[i]||0);}
  function drawCap(s){if(s.card)return;const r=s.r;if(r.top<-25||r.top>h||r.right<0||r.left>w)return;const max=Math.max(...s.bins);if(max<.3)return;
@@ -489,13 +520,13 @@ function snowPhysics(parent,onCollect){
  function bindTractor(b){tractorButton=b;b.innerHTML=tractor+'<span>Трактор</span>';bindObject(b,'tractor');}
  function bindSnowman(b,done){b.innerHTML=snowman+'<span>Снеговик</span>';bindObject(b,'snowman',done);}
  function key(e){if(e.key==='Escape')closePlacement();}
- function syncScrollCoordinates(){const sx=window.scrollX||0,sy=window.scrollY||0,dx=sx-scrollLeft,dy=sy-scrollTop;if(!dx&&!dy)return;for(const j of jobs){j.x-=dx;j.y-=dy;if(j.flight){j.flight.fromX-=dx;j.flight.fromY-=dy;}}for(const b of balls){b.x-=dx;b.y-=dy;}for(const list of [steam,bursts,debris,powder])for(const p of list){p.x-=dx;p.y-=dy;}for(const p of particles)if(p.falling){p.x-=dx;p.y-=dy;}lavaTop-=dy;lava.style.top=lavaTop+'px';lava.style.visibility=lavaTop<h&&lavaTop+(w<760?11:16)>0?'visible':'hidden';visible=[];for(const s of surfaces.values()){if(s.hidden)continue;const r=s.r;s.r={left:r.left-dx,right:r.right-dx,top:r.top-dy,bottom:r.bottom-dy,width:r.width,height:r.height};if(s.r.bottom>=-50&&s.r.top<=h+60)visible.push(s);}visible.sort((a,b)=>a.r.top-b.r.top);scrollLeft=sx;scrollTop=sy;}
+ function syncScrollCoordinates(){const sx=window.scrollX||0,sy=window.scrollY||0,dx=sx-scrollLeft,dy=sy-scrollTop;if(!dx&&!dy)return;for(const j of jobs){j.x-=dx;j.y-=dy;if(j.flight){j.flight.fromX-=dx;j.flight.fromY-=dy;}}for(const b of balls){b.x-=dx;b.y-=dy;}for(const list of [steam,bursts,debris,powder,touchWaves])for(const p of list){p.x-=dx;p.y-=dy;}for(const p of particles)if(p.falling){p.x-=dx;p.y-=dy;}lavaTop-=dy;lava.style.top=lavaTop+'px';lava.style.visibility=lavaTop<h&&lavaTop+(w<760?11:16)>0?'visible':'hidden';visible=[];for(const s of surfaces.values()){if(s.hidden)continue;const r=s.r;s.r={left:r.left-dx,right:r.right-dx,top:r.top-dy,bottom:r.bottom-dy,width:r.width,height:r.height};if(s.r.bottom>=-50&&s.r.top<=h+60)visible.push(s);}visible.sort((a,b)=>a.r.top-b.r.top);scrollLeft=sx;scrollTop=sy;}
  function normalScroll(){if(stopped)return;if(placing&&!drag)closePlacement();clearBrush();wake();}
  function viewportScroll(){if(Math.abs((window.visualViewport?.scale||1)-zoom)>.025||gesture||layoutPending)handleResize();else normalScroll();}
  function run(now){frame=0;if(stopped||scrolling||gesture||document.hidden)return;const workStart=performance.now();if(now-paintAt<frameStep-2){frame=requestAnimationFrame(run);return;}paintAt=now;const dt=Math.min(.065,last?Math.max(0,(now-last)/1000):.016);last=now;syncScrollCoordinates();if(now-scanAt>(slowDevice||zoom>1.05?850:480)){scan();readTheme();scanAt=now;}applyBrush();if(now-smoothAt>120){for(const s of visible)smoothSnow(s);smoothAt=now;}ctx.clearRect(0,0,w,h);
   if(!reducedMotion)spawn+=dt*(zoom>1.05||slowDevice?9:mobile?12:19);let fresh=0;for(const p of particles)if(!p.falling)fresh++;while(spawn>=1&&fresh<limit&&particles.length<limit+24){particles.push(flake());spawn--;fresh++;}spawn=Math.min(spawn,1);
   ctx.globalAlpha=.82;ctx.fillStyle=isLight()?'#609fce':'#f7fcff';ctx.beginPath();
-  for(let i=particles.length-1;i>=0;i--){const p=particles[i],old=p.y;if(p.falling)p.v=Math.min(480,p.v+290*dt);p.y+=p.v*dt;p.x+=(p.drift+Math.sin(now*.001+p.phase)*10)*dt;let hit=false;
+  for(let i=particles.length-1;i>=0;i--){const p=particles[i],old=p.y;if(p.falling)p.v=Math.min(480,p.v+290*dt);p.kickX=(p.kickX||0)*Math.exp(-3.2*dt);p.kickY=(p.kickY||0)*Math.exp(-3.8*dt);p.y+=(p.v+p.kickY)*dt;p.x+=(p.drift+Math.sin(now*.001+p.phase)*10+p.kickX)*dt;let hit=false;
    let contact=null,contactY=Infinity;for(const s of (p.falling?surfaces.values():visible)){const r=s.r;if(s.hidden||s===p.fromSurface||p.x<r.left+1||p.x>r.right-1)continue;const top=snowTop(s,p.x);if(old+p.r<=top&&p.y+p.r>=top&&top<lavaY()&&top<contactY){contact=s;contactY=top;}}if(contact)hit=deposit(p,contact);
    if(!hit&&p.y+p.r>=lavaY()){steamAt(p.x,p.snowMass||p.r*p.r);hit=true;}
    if(!hit&&!p.falling&&p.y>h+24)hit=true;if(p.falling&&!hit&&(p.x<0||p.x>w)){p.x=Math.max(0,Math.min(w,p.x));p.drift*=-.3;}
@@ -506,8 +537,8 @@ function snowPhysics(parent,onCollect){
   for(let i=jobs.length-1;i>=0;i--){const j=jobs[i];advance(j,dt);if(j.kind==='tractor'&&j.y>=lavaY())explodeTractor(j);if(j.dead){j.el?.remove();jobs.splice(i,1);}}for(let i=balls.length-1;i>=0;i--){advanceBall(balls[i],dt);if(balls[i].mass<1)balls.splice(i,1);}for(let i=mounds.length-1;i>=0;i--){if(!mounds[i].ground||!mounds[i].ground.el.isConnected)mounds.splice(i,1);}
 
   if(now-domAt>(slowDevice||zoom>1.05?220:140)){refreshCardCaps();domAt=now;}for(const s of visible)drawCap(s);for(const m of mounds)if(m.ground&&moundY(m)<lavaY())paintMound(m);for(const b of balls)paintBall(b.x,b.y,b.mass,b.spin);for(const j of jobs){if(j.kind==='snowman')renderSnowman(j);else drawTractor(j);}
-  for(let i=powder.length-1;i>=0;i--){const p=powder[i];p.age+=dt;if(p.age>.7){powder.splice(i,1);continue;}p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=95*dt;if(p.y>=lavaY()){steamAt(p.x);powder.splice(i,1);continue;}ctx.globalAlpha=1-p.age/.7;ctx.fillStyle=isLight()?'#609fce':'#fff';ctx.beginPath();ctx.arc(p.x,p.y,2,0,Math.PI*2);ctx.fill();}
-  paintSteam(dt);paintExplosions(dt);ctx.globalAlpha=1;drawCost=drawCost*.9+(performance.now()-workStart)*.1;if(drawCost>19){frameStep=Math.min(1000/18,frameStep+2);}else if(drawCost<8){frameStep=Math.max(1000/(zoom>1.05||slowDevice?24:30),frameStep-.3);}frame=reducedMotion&&!jobs.length&&!balls.length?0:requestAnimationFrame(run);
+  for(let i=powder.length-1;i>=0;i--){const p=powder[i];p.age+=dt;if(p.age>.7){powder.splice(i,1);continue;}p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=95*dt;if(p.y>=lavaY()){steamAt(p.x);powder.splice(i,1);continue;}ctx.globalAlpha=1-p.age/.7;ctx.fillStyle=isLight()?'#609fce':'#fff';ctx.beginPath();ctx.arc(p.x,p.y,p.r||2,0,Math.PI*2);ctx.fill();}
+  paintSteam(dt);paintExplosions(dt);paintTouchWaves(dt);ctx.globalAlpha=1;drawCost=drawCost*.9+(performance.now()-workStart)*.1;if(drawCost>19){frameStep=Math.min(1000/18,frameStep+2);}else if(drawCost<8){frameStep=Math.max(1000/(zoom>1.05||slowDevice?24:30),frameStep-.3);}frame=reducedMotion&&!jobs.length&&!balls.length?0:requestAnimationFrame(run);
  }
  function wake(){if(!stopped&&!scrolling&&!gesture&&!document.hidden&&!frame){last=0;paintAt=-Infinity;frame=requestAnimationFrame(run);}}
  function resumeScroll(){scrollTimer=0;if(stopped||gesture)return;if(layoutPending){syncScrollCoordinates();resize();scan();layoutPending=false;}else syncLava();weatherAt=Date.now();scrolling=false;parent.classList.remove('nxw-scrolling','nxw-viewport-changing');capPortal.classList.remove('nxw-viewport-changing');scanAt=-Infinity;wake();}
@@ -522,9 +553,9 @@ function snowPhysics(parent,onCollect){
  function touchStart(e){if(e.touches?.length>1)gestureStart();}
  function touchEnd(e){if(gesture&&e.touches?.length<2)gestureEnd();}
  function visibility(){if(document.hidden){if(frame)cancelAnimationFrame(frame);frame=0;}else{gesture=false;handleResize();}}
- resize();readTheme();scan();weatherTimer=setInterval(offscreenWeather,1500);window.addEventListener('resize',handleResize,{passive:true});window.addEventListener('orientationchange',handleResize,{passive:true});window.addEventListener('gesturestart',gestureStart,{passive:true});window.addEventListener('gestureend',gestureEnd,{passive:true});window.addEventListener('touchstart',touchStart,{passive:true});window.addEventListener('touchend',touchEnd,{passive:true});window.addEventListener('touchcancel',touchEnd,{passive:true});window.addEventListener('scroll',normalScroll,{passive:true});window.visualViewport?.addEventListener('scroll',viewportScroll,{passive:true});window.visualViewport?.addEventListener('resize',handleResize,{passive:true});document.addEventListener('visibilitychange',visibility);document.addEventListener('keydown',key);window.addEventListener('pointermove',brushMove,{passive:true});window.addEventListener('pointerup',clearBrush,{passive:true});window.addEventListener('pointercancel',clearBrush,{passive:true});window.addEventListener('blur',clearBrush);
+ resize();readTheme();scan();weatherTimer=setInterval(offscreenWeather,1500);window.addEventListener('resize',handleResize,{passive:true});window.addEventListener('orientationchange',handleResize,{passive:true});window.addEventListener('gesturestart',gestureStart,{passive:true});window.addEventListener('gestureend',gestureEnd,{passive:true});window.addEventListener('touchstart',touchStart,{passive:true});window.addEventListener('touchend',touchEnd,{passive:true});window.addEventListener('touchcancel',touchEnd,{passive:true});window.addEventListener('scroll',normalScroll,{passive:true});window.visualViewport?.addEventListener('scroll',viewportScroll,{passive:true});window.visualViewport?.addEventListener('resize',handleResize,{passive:true});document.addEventListener('visibilitychange',visibility);document.addEventListener('keydown',key);window.addEventListener('pointermove',brushMove,{passive:true});window.addEventListener('pointerdown',brushDown,{passive:true});window.addEventListener('pointerup',brushUp,{passive:true});window.addEventListener('pointercancel',clearBrush,{passive:true});window.addEventListener('blur',clearBrush);
  if(!reducedMotion)frame=requestAnimationFrame(run);else{staticTimer=setInterval(()=>{if(document.hidden||scrolling||gesture)return;scan();readTheme();if(!jobs.length)ctx.clearRect(0,0,w,h);for(const s of visible){if(!jobs.length)drawCap(s);}refreshCardCaps();},1800);}
- return {bindTractor,bindSnowman,setSpeed,clearSnowmen,choose,cancel:closePlacement,stop(){stopped=true;cancelAnimationFrame(frame);clearInterval(staticTimer);clearInterval(weatherTimer);clearTimeout(scrollTimer);window.removeEventListener('resize',handleResize);window.removeEventListener('orientationchange',handleResize);window.removeEventListener('gesturestart',gestureStart);window.removeEventListener('gestureend',gestureEnd);window.removeEventListener('touchstart',touchStart);window.removeEventListener('touchend',touchEnd);window.removeEventListener('touchcancel',touchEnd);window.removeEventListener('scroll',normalScroll);window.visualViewport?.removeEventListener('scroll',viewportScroll);window.visualViewport?.removeEventListener('resize',handleResize);document.removeEventListener('visibilitychange',visibility);document.removeEventListener('keydown',key);window.removeEventListener('pointermove',brushMove);window.removeEventListener('pointerup',clearBrush);window.removeEventListener('pointercancel',clearBrush);window.removeEventListener('blur',clearBrush);closePlacement();cv.remove();for(const s of surfaces.values())removeCap(s);capPortal.remove();surfaces.clear();balls.length=0;mounds.length=0;steam.length=0;bursts.length=0;debris.length=0;}};
+ return {bindTractor,bindSnowman,setSpeed,clearSnowmen,choose,cancel:closePlacement,stop(){stopped=true;cancelAnimationFrame(frame);clearInterval(staticTimer);clearInterval(weatherTimer);clearTimeout(scrollTimer);window.removeEventListener('resize',handleResize);window.removeEventListener('orientationchange',handleResize);window.removeEventListener('gesturestart',gestureStart);window.removeEventListener('gestureend',gestureEnd);window.removeEventListener('touchstart',touchStart);window.removeEventListener('touchend',touchEnd);window.removeEventListener('touchcancel',touchEnd);window.removeEventListener('scroll',normalScroll);window.visualViewport?.removeEventListener('scroll',viewportScroll);window.visualViewport?.removeEventListener('resize',handleResize);document.removeEventListener('visibilitychange',visibility);document.removeEventListener('keydown',key);window.removeEventListener('pointermove',brushMove);window.removeEventListener('pointerdown',brushDown);window.removeEventListener('pointerup',brushUp);window.removeEventListener('pointercancel',clearBrush);window.removeEventListener('blur',clearBrush);closePlacement();cv.remove();for(const s of surfaces.values())removeCap(s);capPortal.remove();surfaces.clear();balls.length=0;mounds.length=0;steam.length=0;bursts.length=0;debris.length=0;touchWaves.length=0;}};
 }
 let physics=null;
 
