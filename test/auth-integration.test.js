@@ -14,11 +14,26 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
  const hash=s=>crypto.createHmac('sha256',pepper).update(s).digest('hex');
  const email='integration-'+crypto.randomUUID()+'@example.test';
  let uid,unverifiedId,friendId,secondFriendId,child;
+ const challengeHashes=[];
  const call=async(path,body,headers={})=>{
    const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
    return {status:r.status,data:await r.json()};
  };
  const svc={'x-service-id':'nexora','x-service-api-key':key};
+ async function telegramLogin(telegramId,name,referralCode=null,checkReplay=false){
+   const challenge=crypto.randomBytes(24).toString('base64url'),browser=crypto.randomBytes(32).toString('base64url');
+   challengeHashes.push(hash(challenge));
+   await pool.query("INSERT INTO telegram_login_challenges(challenge_hash,browser_hash,device_hash,referral_code,expires_at) VALUES($1,$2,$3,$4,NOW()+INTERVAL '10 minutes')",[hash(challenge),hash(browser),hash(crypto.randomUUID()),referralCode]);
+   const body={challenge,telegramId,name};
+   assert.equal((await call('/v1/internal/telegram-login/confirm',body)).status,401);
+   const proof=await call('/v1/internal/telegram-login/confirm',body,svc);
+   assert.equal(proof.status,200);assert.match(proof.data.code,/^\d{6}$/);
+   const headers={cookie:'nexora_tg_login='+browser};
+   assert.equal((await call('/v1/auth/telegram/finish',{code:'12345678'},headers)).status,400);
+   assert.equal((await call('/v1/auth/telegram/finish',{code:proof.data.code},headers)).status,200);
+   if(checkReplay)assert.equal((await call('/v1/auth/telegram/finish',{code:proof.data.code},headers)).status,400);
+   return (await pool.query('SELECT id FROM users WHERE telegram_user_id=$1',[String(telegramId)])).rows[0].id;
+ }
  try{
    const u=await pool.query("INSERT INTO users (name,email,password_hash,email_verified_at) VALUES ('CI test', $1,'not-used',NOW()) RETURNING id",[email]);
    uid=u.rows[0].id;
@@ -28,7 +43,11 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    assert.equal(ready,true,'auth server must start');
    const freshEmail='password-'+crypto.randomUUID()+'@example.test',password='CI-password-123!';
    const signup=await call('/v1/auth/register',{name:'Password CI',email:freshEmail,password});
-   assert.equal(signup.status,201);
+   assert.equal(signup.status,403);assert.equal(signup.data.error,'telegram_required');
+   assert.equal((await pool.query('SELECT id FROM users WHERE email=$1',[freshEmail])).rowCount,0);
+   // Existing email/password accounts must continue to work after registration changes.
+   const {hashPassword}=await import('../src/security.js');
+   await pool.query('INSERT INTO users(name,email,password_hash) VALUES($1,$2,$3)',['Password CI',freshEmail,await hashPassword(password)]);
    const fresh=(await pool.query('SELECT id,email_verified_at FROM users WHERE email=$1',[freshEmail])).rows[0];
    assert.ok(fresh);unverifiedId=fresh.id;assert.equal(fresh.email_verified_at,null);
    assert.equal((await pool.query('SELECT COUNT(*)::int AS total FROM email_tokens WHERE user_id=$1',[unverifiedId])).rows[0].total,0);
@@ -86,21 +105,16 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    assert.equal((await call('/v1/internal/quests',{...questBody,action:'telegram'})).status,401);
    const claims=await Promise.all([1,2,3].map(()=>call('/v1/internal/quests',{...questBody,action:'telegram'},svc)));
    assert.equal(claims.filter(r=>r.data.awarded===true).length,1);
-   const friendEmail='friend-'+crypto.randomUUID()+'@example.test';
-   assert.equal((await call('/v1/auth/register',{name:'Referral CI',email:friendEmail,password,referralCode:qs.data.code})).status,201);
-   friendId=(await pool.query('SELECT id FROM users WHERE email=$1',[friendEmail])).rows[0].id;
-   assert.equal((await call('/v1/auth/login',{email:friendEmail,password})).status,200);
-   assert.equal((await call('/v1/auth/login',{email:friendEmail,password})).status,200);
+   const friendTelegramId=crypto.randomInt(1000000000,2000000000);
+   friendId=await telegramLogin(friendTelegramId,'Referral CI',qs.data.code,true);
+   assert.equal(await telegramLogin(friendTelegramId,'Referral CI'),friendId);
    const friendPayment={eventId:'yookassa:ci:'+crypto.randomUUID(),userId:friendId,packageId:'mini',amountRub:99};
    assert.equal((await call('/v1/internal/payments/grant',friendPayment,payHeaders)).status,200);
    assert.equal((await call('/v1/internal/payments/grant',friendPayment,payHeaders)).data.duplicate,true);
    assert.equal((await call('/v1/internal/payments/grant',{...friendPayment,eventId:'yookassa:ci:'+crypto.randomUUID()},payHeaders)).status,200);
    const publicInvite=await fetch(base+'/v1/referrals/'+qs.data.code);
    assert.equal(publicInvite.status,200);assert.deepEqual(await publicInvite.json(),{name:'CI test'});
-   const secondEmail='friend2-'+crypto.randomUUID()+'@example.test';
-   assert.equal((await call('/v1/auth/register',{name:'Second referral CI',email:secondEmail,password,referralCode:qs.data.code})).status,201);
-   secondFriendId=(await pool.query('SELECT id FROM users WHERE email=$1',[secondEmail])).rows[0].id;
-   assert.equal((await call('/v1/auth/login',{email:secondEmail,password})).status,200);
+   secondFriendId=await telegramLogin(crypto.randomInt(2000000000,3000000000),'Second referral CI',qs.data.code);
    assert.equal((await call('/v1/internal/payments/grant',{...friendPayment,userId:secondFriendId,eventId:'yookassa:ci:'+crypto.randomUUID()},payHeaders)).status,200);
    const finalQuests=await call('/v1/internal/quests',{...questBody,action:'status'},svc);
    assert.equal(finalQuests.data.earned,7);assert.equal(finalQuests.data.registrations,1);assert.equal(finalQuests.data.purchases,1);
@@ -174,6 +188,7 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    assert.equal((await pool.query('SELECT rate_key FROM security_rate_limits WHERE rate_key=$1',[rateKey])).rowCount,0);
  }finally{
    if(child){child.kill('SIGTERM');}
+   for(const challengeHash of challengeHashes)await pool.query('DELETE FROM telegram_login_challenges WHERE challenge_hash=$1',[challengeHash]);
    if(secondFriendId)await pool.query('DELETE FROM users WHERE id=$1',[secondFriendId]);
    if(friendId)await pool.query('DELETE FROM users WHERE id=$1',[friendId]);
    if(unverifiedId)await pool.query('DELETE FROM users WHERE id=$1',[unverifiedId]);
