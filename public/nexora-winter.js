@@ -68,6 +68,7 @@ const css=`
 #nxw-layer .nxw-snowcanvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
 .nxw-tools{display:flex;align-items:center;gap:6px;margin:6px 0}
 .nxw-tools button{flex:1;min-width:0;font-size:12px;padding:7px;line-height:1.2}
+.nxw-directions{display:flex;gap:4px;margin:6px 0 9px}.nxw-directions button{flex:1;min-width:0;font-size:11px;padding:7px 3px;white-space:nowrap}.nxw-directions button[aria-pressed="true"]{background:#356e53!important;color:#fff!important;border-color:#356e53!important}
 .nxw-tools .nxw-tractor{display:flex;align-items:center;justify-content:center;gap:5px;touch-action:none}
 .nxw-tools .nxw-tractor svg{width:35px;height:24px;flex-shrink:0;pointer-events:none}
 .nxw-tools .nxw-tractor[aria-pressed="true"]{outline:2px solid #639c74;outline-offset:1px}
@@ -93,7 +94,7 @@ const tree='<svg viewBox="0 0 76 100" aria-hidden="true"><path d="M38 5 18 39h12
 function snowPhysics(parent,onCollect){
  const cv=document.createElement('canvas');cv.className='nxw-snowcanvas';parent.appendChild(cv);
  const ctx=cv.getContext('2d',{alpha:true});if(!ctx)return {stop(){},choose(){},cancel(){}};
- const surfaces=new Map(),particles=[],jobs=[],powder=[];let visible=[],w=1,h=1,dpr=1,frame=0,last=0,scanAt=-Infinity,spawn=0,stopped=false,placing=false,targets=null,ghost=null,tractorButton=null,drag=null,modeButton=null,staticTimer=0;
+ const surfaces=new Map(),particles=[],jobs=[],powder=[];let visible=[],w=1,h=1,dpr=1,frame=0,last=0,scanAt=-Infinity,spawn=0,stopped=false,placing=false,targets=null,ghost=null,tractorButton=null,drag=null,modeButton=null,staticTimer=0,direction=0;
  const limit=innerWidth<600?85:150;
  const selector='.tile[data-tool],.plan-card,.plan[data-plan],.card.composer,.card.preview,.card.preview-card,.card.history,.panel:not(.nxw-panel),.composer-shell,.nx-project-hero,.generator .form,.phone-tile,.tariff,.nxqp-card,#nx-secret-protocol';
  const tractor='<svg viewBox="0 0 100 62" aria-hidden="true"><g fill="#283b43" stroke="#1b2b30" stroke-width="2"><circle cx="27" cy="47" r="13"/><circle cx="66" cy="47" r="9"/></g><g fill="#a5b6be"><circle cx="27" cy="47" r="6"/><circle cx="66" cy="47" r="4"/></g><path d="M12 37V22h31l6 9h23v14H13z" fill="#e1ae46" stroke="#ad7e2b" stroke-width="2"/><path d="M26 22V6h24l10 25H43" fill="#edc163" stroke="#ad7e2b" stroke-width="2"/><path d="M32 10h14l6 15H32z" fill="#d2e8f4" stroke="#6b8795"/><path d="M67 28v-9h5v9M73 40l12 5" stroke="#53696e" stroke-width="3"/><path d="M84 33l12 8-2 15-15-6z" fill="#9ab2bc" stroke="#546d78" stroke-width="2"/><path d="M12 28h13" stroke="#fff4b7" stroke-width="2"/></svg>';
@@ -122,19 +123,21 @@ function snowPhysics(parent,onCollect){
   ctx.lineTo(r.right-4,r.top+2);ctx.closePath();
   const g=ctx.createLinearGradient(0,r.top-max,0,r.top+2);g.addColorStop(0,'#ffffff');g.addColorStop(.65,'#edf6ff');g.addColorStop(1,'#c9e3f5');ctx.fillStyle=g;ctx.shadowColor='#779cb944';ctx.shadowBlur=3;ctx.fill();ctx.shadowBlur=0;
  }
- function drawTractor(job){const r=job.s.r,x=r.left+(r.width-14)*job.progress,y=r.top-13;ctx.save();ctx.translate(x,y);ctx.scale(.53,.53);
+ function drawTractor(job){const r=job.s.r,x=r.left+r.width*job.position,y=r.top-13;ctx.save();ctx.translate(x,y);ctx.scale(.53*job.dir,.53);
   ctx.fillStyle='#283b43';for(const [a,b,c] of [[-13,12,10],[14,12,7]]){ctx.beginPath();ctx.arc(a,b,c,0,Math.PI*2);ctx.fill();}
   ctx.fillStyle='#9fb5bd';for(const [a,b,c] of [[-13,12,4],[14,12,3]]){ctx.beginPath();ctx.arc(a,b,c,0,Math.PI*2);ctx.fill();}
   ctx.fillStyle='#e7b650';ctx.fillRect(-24,-8,42,18);ctx.fillRect(-14,-24,19,18);ctx.fillStyle='#d5efff';ctx.fillRect(-11,-21,12,11);ctx.fillStyle='#586f78';ctx.fillRect(11,-15,4,8);ctx.beginPath();ctx.moveTo(20,1);ctx.lineTo(32,-3);ctx.lineTo(30,18);ctx.lineTo(18,14);ctx.closePath();ctx.fill();ctx.restore();
  }
- function clear(s){if(!s||jobs.some(j=>j.s===s))return;const mass=s.bins.reduce((a,b)=>a+b,0);if(mass<.3)return;if(matchMedia('(prefers-reduced-motion: reduce)').matches){s.bins.fill(0);onCollect(Math.max(0,Math.min(12,Math.round(mass/14))));return;}jobs.push({s,progress:0,lastIndex:-1,mass});}
+ function directionAt(s,x){const pos=Number.isFinite(x)?Math.max(0,Math.min(1,(x-s.r.left)/s.r.width)):.5;return direction|| (pos<=.5?1:-1);}
+ function setDirection(value){direction=value===-1?-1:value===1?1:0;}
+ function clear(s,x){if(!s||jobs.some(j=>j.s===s))return;const start=Number.isFinite(x)?Math.max(0,Math.min(1,(x-s.r.left)/s.r.width)):.5;const dir=directionAt(s,x),end=dir===1?1:0;const first=Math.min(31,Math.floor(start*32)),lastBin=dir===1?31:0;let mass=0;for(let k=first;dir===1?k<=lastBin:k>=lastBin;k+=dir)mass+=s.bins[k];if(Math.abs(end-start)<.001)return;if(matchMedia('(prefers-reduced-motion: reduce)').matches){for(let k=first;dir===1?k<=lastBin:k>=lastBin;k+=dir)s.bins[k]=0;onCollect(Math.max(0,Math.min(12,Math.round(mass/14))));return;}jobs.push({s,progress:0,start,end,position:start,dir,lastIndex:first-dir,mass:0,duration:Math.max(.18,s.r.width*Math.abs(end-start)/130)});}
  function closePlacement(){placing=false;drag=null;if(targets){targets.remove();targets=null;}if(ghost){ghost.remove();ghost=null;}if(modeButton)modeButton.setAttribute('aria-pressed','false');}
- function showTargets(){if(!placing||drag)return;if(!targets){targets=document.createElement('div');targets.className='nxw-placement';parent.appendChild(targets);}const keep=new Set();for(const s of visible.slice(0,30)){const r=s.r;if(r.top<30||r.top>h-35)continue;let b=s.target;if(!b||b.parentNode!==targets){b=document.createElement('button');s.target=b;b.type='button';b.className='nxw-target';b.setAttribute('aria-label','Очистить '+(s.el.querySelector('h2,h3')?.textContent?.trim().slice(0,70)||'плитку'));const label=document.createElement('span');label.textContent='Убрать снег';b.appendChild(label);b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();clear(s);closePlacement();});targets.appendChild(b);}keep.add(b);Object.assign(b.style,{left:Math.max(0,r.left)+'px',top:Math.max(30,r.top-8)+'px',width:Math.max(0,Math.min(w,r.right)-Math.max(0,r.left))+'px',height:Math.min(34,r.height)+'px'});}for(const b of [...targets.children])if(!keep.has(b))b.remove();}
+ function showTargets(){if(!placing||drag)return;if(!targets){targets=document.createElement('div');targets.className='nxw-placement';parent.appendChild(targets);}const keep=new Set();for(const s of visible.slice(0,30)){const r=s.r;if(r.top<30||r.top>h-35)continue;let b=s.target;if(!b||b.parentNode!==targets){b=document.createElement('button');s.target=b;b.type='button';b.className='nxw-target';b.setAttribute('aria-label','Очистить '+(s.el.querySelector('h2,h3')?.textContent?.trim().slice(0,70)||'плитку'));const label=document.createElement('span');label.textContent='← Поставить трактор →';b.appendChild(label);b.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();clear(s,e.detail===0?undefined:e.clientX);closePlacement();});targets.appendChild(b);}keep.add(b);Object.assign(b.style,{left:Math.max(0,r.left)+'px',top:Math.max(30,r.top-8)+'px',width:Math.max(0,Math.min(w,r.right)-Math.max(0,r.left))+'px',height:Math.min(34,r.height)+'px'});}for(const b of [...targets.children])if(!keep.has(b))b.remove();}
  function choose(b){modeButton=b;if(placing){closePlacement();return;}placing=true;b.setAttribute('aria-pressed','true');scan();showTargets();}
  function bindTractor(b){tractorButton=b;b.innerHTML=tractor+'<span>Трактор</span>';b.setAttribute('aria-pressed','false');b.setAttribute('aria-label','Трактор: нажмите или перетащите на плитку');let down=null,moved=false;
   b.addEventListener('pointerdown',e=>{if(e.button!==0)return;down={id:e.pointerId,x:e.clientX,y:e.clientY};moved=false;try{b.setPointerCapture(e.pointerId);}catch{}});
-  b.addEventListener('pointermove',e=>{if(!down||e.pointerId!==down.id)return;if(!moved&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<8)return;if(!moved){moved=true;closePlacement();drag=true;modeButton=b;b.setAttribute('aria-pressed','true');ghost=document.createElement('div');ghost.className='nxw-ghost';ghost.innerHTML=tractor;parent.appendChild(ghost);}ghost.style.left=e.clientX+'px';ghost.style.top=e.clientY+'px';e.preventDefault();});
-  b.addEventListener('pointerup',e=>{if(!down||e.pointerId!==down.id)return;down=null;if(moved){scan();clear(surfaceAt(e.clientX,e.clientY));closePlacement();e.preventDefault();}});
+  b.addEventListener('pointermove',e=>{if(!down||e.pointerId!==down.id)return;if(!moved&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<8)return;if(!moved){moved=true;closePlacement();drag=true;modeButton=b;b.setAttribute('aria-pressed','true');ghost=document.createElement('div');ghost.className='nxw-ghost';ghost.innerHTML=tractor;parent.appendChild(ghost);}ghost.style.left=e.clientX+'px';ghost.style.top=e.clientY+'px';const hover=surfaceAt(e.clientX,e.clientY);const facing=hover?directionAt(hover,e.clientX):(direction||1);ghost.style.transform='translate(-50%,-50%) scaleX('+facing+')';e.preventDefault();});
+  b.addEventListener('pointerup',e=>{if(!down||e.pointerId!==down.id)return;down=null;if(moved){scan();clear(surfaceAt(e.clientX,e.clientY),e.clientX);closePlacement();e.preventDefault();}});
   b.addEventListener('pointercancel',()=>{down=null;closePlacement();});
   b.addEventListener('click',e=>{if(moved){moved=false;e.preventDefault();return;}choose(b);});
  }
@@ -147,14 +150,14 @@ function snowPhysics(parent,onCollect){
    ctx.globalAlpha=.72;ctx.fillStyle='#f7fcff';ctx.shadowColor='#8cb7d2';ctx.shadowBlur=2;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
   }
   ctx.globalAlpha=1;
-  for(let i=jobs.length-1;i>=0;i--){const j=jobs[i];if(!j.s.el.isConnected){jobs.splice(i,1);continue;}j.progress=Math.min(1,j.progress+dt/2.5);const idx=Math.min(31,Math.floor(j.progress*32));for(let k=j.lastIndex+1;k<=idx;k++){if(j.s.bins[k]>.2&&powder.length<100)for(let q=0;q<2;q++)powder.push({x:j.s.r.left+j.s.r.width*k/32,y:j.s.r.top-5,vx:15+Math.random()*45,vy:-30-Math.random()*30,age:0});j.s.bins[k]=0;}j.lastIndex=idx;if(j.progress>=1){j.s.bins.fill(0);onCollect(Math.max(0,Math.min(12,Math.round(j.mass/14))));jobs.splice(i,1);}}
+  for(let i=jobs.length-1;i>=0;i--){const j=jobs[i];if(!j.s.el.isConnected){jobs.splice(i,1);continue;}j.progress=Math.min(1,j.progress+dt/j.duration);j.position=j.start+(j.end-j.start)*j.progress;const idx=Math.max(0,Math.min(31,Math.floor(j.position*32)));for(let k=j.lastIndex+j.dir;j.dir===1?k<=idx:k>=idx;k+=j.dir){if(k<0||k>=32)continue;const amount=j.s.bins[k];j.mass+=amount;if(amount>.2&&powder.length<100)for(let q=0;q<2;q++)powder.push({x:j.s.r.left+j.s.r.width*k/32,y:j.s.r.top-5,vx:j.dir*(15+Math.random()*45),vy:-30-Math.random()*30,age:0});j.s.bins[k]=0;}j.lastIndex=idx;if(j.progress>=1){onCollect(Math.max(0,Math.min(12,Math.round(j.mass/14))));jobs.splice(i,1);}}
   for(const s of visible)drawCap(s);for(const j of jobs)drawTractor(j);
   for(let i=powder.length-1;i>=0;i--){const p=powder[i];p.age+=dt;if(p.age>.7){powder.splice(i,1);continue;}p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=95*dt;ctx.globalAlpha=1-p.age/.7;ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(p.x,p.y,2,0,Math.PI*2);ctx.fill();}
   ctx.globalAlpha=1;frame=requestAnimationFrame(run);
  }
  resize();scan();window.addEventListener('resize',resize,{passive:true});document.addEventListener('keydown',key);
  if(!matchMedia('(prefers-reduced-motion: reduce)').matches)frame=requestAnimationFrame(run);else{staticTimer=setInterval(()=>{if(document.hidden)return;scan();ctx.clearRect(0,0,w,h);for(const s of visible){for(let i=0;i<32;i++)s.bins[i]=Math.min(10,s.bins[i]+.3);drawCap(s);}},1800);}
- return {bindTractor,choose,cancel:closePlacement,stop(){stopped=true;cancelAnimationFrame(frame);clearInterval(staticTimer);window.removeEventListener('resize',resize);document.removeEventListener('keydown',key);closePlacement();cv.remove();surfaces.clear();}};
+ return {bindTractor,choose,setDirection,cancel:closePlacement,stop(){stopped=true;cancelAnimationFrame(frame);clearInterval(staticTimer);window.removeEventListener('resize',resize);document.removeEventListener('keydown',key);closePlacement();cv.remove();surfaces.clear();}};
 }
 let physics=null;
 function setExpanded(v){expanded=v;if(panel){panel.querySelector('.nxw-content').hidden=!v;panel.querySelector('.nxw-header').setAttribute('aria-expanded',String(v));}}
@@ -171,8 +174,9 @@ function enable(){
  const content=make('div','nxw-content',panel);content.hidden=true;
  const top=make('div','nxw-top',content);make('strong','',top,'Запас снега');make('span','nxw-count',top,'0 / 100');
  const pile=btn(content,'Собрать снег','nxw-pile');const yard=make('div','nxw-figures',content);yard.setAttribute('aria-label','Ваши снеговики');
- make('p','nxw-tip',content,'Снег ложится на плитки. Выберите трактор и нажмите на заснеженную плитку или перетащите его на неё.');
+ make('p','nxw-tip',content,'Выберите направление или «Авто», затем поставьте трактор в нужную точку плитки. Он расчистит снег от этой точки до края.');
  const tools=make('div','nxw-tools',content);const tractor=btn(tools,'Трактор','nxw-tractor');physics?.bindTractor?.(tractor);const cancel=btn(tools,'Отмена','nxw-small');cancel.addEventListener('click',()=>physics?.cancel());
+ const dirs=make('div','nxw-directions',content);dirs.setAttribute('role','group');dirs.setAttribute('aria-label','Направление движения трактора');const dirButtons=[[-1,'← Влево'],[0,'Авто'],[1,'Вправо →']].map(([value,label])=>{const b=btn(dirs,label,'nxw-small');b.setAttribute('aria-pressed',String(value===0));b.addEventListener('click',()=>{physics?.setDirection?.(value);for(const other of dirs.children)other.setAttribute('aria-pressed',String(other===b));});return b;});
  const build=btn(content,'Слепить снеговика · 20','nxw-build');
  const actions=make('div','nxw-actions',content);const clear=btn(actions,'Очистить двор','nxw-small'),stop=btn(actions,'Выключить','nxw-small');
  header.addEventListener('click',()=>setExpanded(!expanded));pile.addEventListener('click',()=>collect(4));
