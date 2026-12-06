@@ -1,3 +1,4 @@
+import {PROJECT_BUNDLE_COST,projectBundleDebit} from './project-bundle.js';
 import crypto from 'node:crypto';
 import {loginQrMatrix} from './login-qr.js';
 import express from 'express';
@@ -600,6 +601,31 @@ router.post('/v1/internal/session/revoke', requireService, async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: 'invalid_session' });
   await pool.query('DELETE FROM sessions WHERE id = $1 AND user_id = $2', [parsed.data.sessionId, parsed.data.userId]);
   res.json({ ok: true });
+});
+
+// Server-only, account-locked, idempotent purchase of an existing completed bundle.
+// Both the direct project studio and the lobby relay use the same event identity.
+router.post('/v1/internal/project/unlock',requireService,async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(!['projects-ian','nexora'].includes(req.service.clientId))return res.status(403).json({error:'forbidden'});
+ const parsed=z.object({userId:z.string().uuid(),sessionId:z.string().uuid(),jobId:z.string().uuid()}).safeParse(req.body);
+ if(!parsed.success)return res.status(400).json({error:'invalid_project_unlock'});
+ const {userId,sessionId,jobId}=parsed.data;
+ const result=await transaction(async db=>{
+  const account=(await db.query("SELECT free_requests_used,paid_credits,bonus_generations,unlimited_generations,subscribed_until>NOW() AS subscribed FROM users WHERE id=$1 AND NOT banned FOR UPDATE",[userId])).rows[0];
+  if(!account||!(await db.query("SELECT id FROM sessions WHERE id=$1 AND user_id=$2 AND expires_at>NOW()",[sessionId,userId])).rowCount)return {invalid:true};
+  const key='project-bundle:'+jobId.toLowerCase()+':';
+  const existing=await db.query("SELECT id FROM usage_events WHERE user_id=$1 AND service_id='projects-ian' AND idempotency_key=$2 AND status='succeeded'",[userId,key+'0']);
+  if(existing.rowCount)return {unlocked:true,cost:PROJECT_BUNDLE_COST,replayed:true};
+  const debit=projectBundleDebit(account);
+  if(debit.missing)return {unlocked:false,cost:PROJECT_BUNDLE_COST,missing:debit.missing};
+  if(!debit.unmetered)await db.query("UPDATE users SET free_requests_used=free_requests_used+$2,bonus_generations=bonus_generations-$3,paid_credits=paid_credits-$4,updated_at=NOW() WHERE id=$1",[userId,debit.free,debit.bonus,debit.paid]);
+  const buckets=debit.unmetered?[['subscription',false]]:[...Array.from({length:debit.free},()=>['free',false]),...Array.from({length:debit.bonus},()=>['paid',true]),...Array.from({length:debit.paid},()=>['paid',false])];
+  for(const [index,[bucket,usedBonus]] of buckets.entries())await db.query("INSERT INTO usage_events(user_id,service_id,idempotency_key,bucket,status,product,used_bonus_generation,finalized_at) VALUES($1,'projects-ian',$2,$3,'succeeded','project',$4,NOW())",[userId,key+index,bucket,usedBonus]);
+  return {unlocked:true,cost:PROJECT_BUNDLE_COST,charged:debit.unmetered?0:PROJECT_BUNDLE_COST,replayed:false};
+ });
+ if(result.invalid)return res.status(401).json({error:'invalid_session'});
+ return res.json(result);
 });
 
 router.post('/v1/internal/usage/reserve', requireService, async (req, res) => {
