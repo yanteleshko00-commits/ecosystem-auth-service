@@ -7,7 +7,7 @@ const migrations = [
   '002_add_user_name.sql',
   '003_device_account_limit.sql',
   '004_login_code_purpose.sql', '005_console.sql', '006_security.sql', '007_persistent_limits.sql', '008_support_workspace.sql', '009_product_usage.sql',
-  '010_console_passkeys.sql', '011_quests.sql', '012_generation_allowance.sql'
+  '010_console_passkeys.sql', '011_quests.sql', '012_generation_allowance.sql', '013_telegram_login.sql'
 ];
 
 try {

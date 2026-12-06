@@ -74,3 +74,5 @@ body {background:var(--nx-auth-bg)}
 @media (prefers-color-scheme:dark) {:root {--nx-auth-bg:#171322}}
 h1 {font-size:clamp(30px,5vw,45px);line-height:1.06;letter-spacing:-.05em}
 :where(button,a,input,select,textarea):focus-visible {outline:2px solid #1a56db;outline-offset:3px}
+
+.nx-tg-login{margin-top:16px;border-top:1px solid var(--nx-line,#ddd);padding-top:16px}.nx-tg-button{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;min-height:48px;padding:12px;border:0;border-radius:12px;background:#1689c8;color:#fff;font:inherit;font-weight:700;cursor:pointer}.nx-tg-button:disabled{opacity:.6;cursor:wait}.nx-tg-login [hidden]{display:none!important}.nx-tg-login p{font-size:13px;line-height:1.45;margin:10px 0}.nx-tg-login a{display:inline-block;margin-bottom:12px;color:#1689c8}.nx-tg-login form button{margin-top:10px}.nx-tg-login #nx-tg-message{overflow-wrap:anywhere}
