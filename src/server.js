@@ -26,6 +26,7 @@ app.use(helmet({
       frameAncestors: ["'none'"],
       objectSrc: ["'none'"],
       scriptSrc: ["'self'"],
+      mediaSrc: ["'self'", "https://nexora-lobby.onrender.com"],
       styleSrc: ["'self'", "'unsafe-inline'"]
     }
   },
