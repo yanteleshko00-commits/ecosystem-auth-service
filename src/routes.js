@@ -810,9 +810,13 @@ router.post('/v1/console/passkeys', consoleOwner, requireService, (req, res, nex
 router.get('/v1/console/users', consoleOwner, async (req, res) => {
   const list = await pool.query(`SELECT u.id, u.name, u.email, u.banned, u.created_at, u.subscribed_until, u.free_requests_used, u.paid_credits, u.bonus_generations, u.unlimited_generations,
     (SELECT MAX(e.created_at) FROM usage_events e WHERE e.user_id=u.id) AS last_usage,
-    (SELECT COUNT(*) FROM usage_events e WHERE e.user_id=u.id) AS usage_event_count
+    (SELECT COUNT(*) FROM usage_events e WHERE e.user_id=u.id) AS usage_event_count,
+    (SELECT COUNT(*) FROM billing_events b WHERE b.user_id=u.id) AS package_purchase_count,
+    (SELECT COALESCE(SUM(b.amount_rub),0) FROM billing_events b WHERE b.user_id=u.id) AS package_spent_rub,
+    (SELECT COUNT(*) FROM winter_payment_events w WHERE w.user_id=u.id) AS winter_purchase_count,
+    (SELECT COALESCE(SUM(w.amount_rub),0) FROM winter_payment_events w WHERE w.user_id=u.id) AS winter_spent_rub
     FROM users u ORDER BY u.created_at DESC`);
-  res.json({users:list.rows.map(({free_requests_used,paid_credits,bonus_generations,unlimited_generations,...user})=>({...user,usage:accountUsage({free_requests_used,paid_credits,bonus_generations,unlimited_generations}),subscription:subscriptionStatus(user.subscribed_until)}))});
+  res.json({users:list.rows.map(({free_requests_used,paid_credits,bonus_generations,unlimited_generations,...user})=>({...user,usage:accountUsage({free_requests_used,paid_credits,bonus_generations,unlimited_generations}),purchasedCreditsRemaining:String(paid_credits),bonusCreditsRemaining:String(bonus_generations),subscription:subscriptionStatus(user.subscribed_until)}))});
 });
 router.post('/v1/console/users', consoleOwner, async (req,res) => {
   const parsed = z.object({
@@ -893,8 +897,12 @@ router.get('/v1/console/workspace/:id',consoleOwner,async(req,res)=>{
  const {rows:[account]} = await pool.query(`SELECT id,name,email,banned,paid_credits,bonus_generations,
    unlimited_generations,free_requests_used,subscribed_until,created_at FROM users WHERE id=$1`, [req.params.id]);
  if (!account) return res.status(404).json({error:'user_not_found'});
- const user = {...account, paid_credits:accountUsage(account).paidCredits};
- const data=await pool.query('SELECT '+supportSelect+' FROM support_items WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100',[req.params.id]);res.json({user,items:data.rows});
+ const user = {...account, paid_credits:accountUsage(account).paidCredits,usage:accountUsage(account),purchasedCreditsRemaining:String(account.paid_credits),bonusCreditsRemaining:String(account.bonus_generations),subscription:subscriptionStatus(account.subscribed_until)};
+ const [data,purchases,totals]=await Promise.all([
+ pool.query('SELECT '+supportSelect+' FROM support_items WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100',[req.params.id]),
+ pool.query("SELECT package_id AS product,amount_rub,credits_granted,created_at FROM billing_events WHERE user_id=$1 UNION ALL SELECT 'winter' AS product,amount_rub,0 AS credits_granted,created_at FROM winter_payment_events WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100",[req.params.id]),
+ pool.query("SELECT COUNT(*) AS count,COALESCE(SUM(amount_rub),0) AS spent_rub FROM (SELECT amount_rub FROM billing_events WHERE user_id=$1 UNION ALL SELECT amount_rub FROM winter_payment_events WHERE user_id=$1) AS payments",[req.params.id])
+ ]);res.json({user,items:data.rows,purchases:purchases.rows,purchaseSummary:totals.rows[0]});
 });
 router.post('/v1/console/workspace/:id',consoleOwner,async(req,res)=>{
  if(!workspaceIdSchema.safeParse(req.params.id).success)return res.status(400).json({error:'invalid_id'});
@@ -949,7 +957,8 @@ router.post('/v1/console/workspace/:id',consoleOwner,async(req,res)=>{
  });
  if (outcome.missing) return res.status(404).json({error:'user_not_found'});
  if (outcome.collision) return res.status(409).json({error:'grant_conflict'});
- res.status(outcome.replayed ? 200 : 201).json({item:outcome.item});
+ const balance=grant?await pool.query('SELECT paid_credits,bonus_generations,free_requests_used,unlimited_generations,subscribed_until FROM users WHERE id=$1',[id]):null;
+ res.status(outcome.replayed ? 200 : 201).json({item:outcome.item,...(grant&&balance.rows[0]?{grantConfirmed:true,replayed:Boolean(outcome.replayed),usage:accountUsage(balance.rows[0])}:{})});
 });
 router.get('/v1/me/workspace/:id/project',requireUser,async(req,res)=>{
  res.set('Cache-Control','no-store');if(!workspaceIdSchema.safeParse(req.params.id).success)return res.status(404).json({error:'not_found'});
