@@ -108,6 +108,15 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    const friendTelegramId=crypto.randomInt(1000000000,2000000000);
    friendId=await telegramLogin(friendTelegramId,'Referral CI',qs.data.code,true);
    assert.equal(await telegramLogin(friendTelegramId,'Referral CI'),friendId);
+   const botSessionPath='/v1/internal/telegram/session';
+   assert.equal((await call(botSessionPath,{telegramId:friendTelegramId})).status,401);
+   assert.equal((await call(botSessionPath,{telegramId:0},svc)).status,400);
+   const botSession=await call(botSessionPath,{telegramId:friendTelegramId},svc);
+   assert.equal(botSession.status,200);assert.equal(botSession.data.user.id,friendId);
+   assert.equal((await call('/v1/internal/session/validate',{userId:friendId,sessionId:botSession.data.sessionId},svc)).status,200);
+   assert.equal((await call('/v1/internal/session/revoke',{userId:friendId,sessionId:botSession.data.sessionId},svc)).status,200);
+   assert.equal((await call('/v1/internal/session/validate',{userId:friendId,sessionId:botSession.data.sessionId},svc)).status,401);
+
    const friendPayment={eventId:'yookassa:ci:'+crypto.randomUUID(),userId:friendId,packageId:'mini',amountRub:99};
    assert.equal((await call('/v1/internal/payments/grant',friendPayment,payHeaders)).status,200);
    assert.equal((await call('/v1/internal/payments/grant',friendPayment,payHeaders)).data.duplicate,true);
