@@ -133,7 +133,7 @@ router.post('/v1/auth/telegram/start',requireSameOrigin,async(req,res)=>{
  const botUrl='https://t.me/'+username+'?start=nxlogin_'+challenge;
  return res.json({botUrl,qr:loginQrMatrix(botUrl),expiresIn:600});
 });
-// Only the authenticated NEXORA bot backend may assert a verified Telegram identity.
+// Only the authenticated NEXALVI bot backend may assert a verified Telegram identity.
 // Browser and Telegram use distinct secrets: possession of the deep link cannot create a session.
 router.post('/v1/internal/telegram-login/confirm',requireService,async(req,res)=>{
  res.set('Cache-Control','no-store');
@@ -176,7 +176,7 @@ router.post('/v1/auth/telegram/finish',requireSameOrigin,async(req,res)=>{
   await db.query('UPDATE telegram_login_challenges SET used_at=NOW() WHERE challenge_hash=$1',[c.challenge_hash]);
   return {token};
  });
- if(result.error){const messages={device_account_limit:'На одном устройстве можно создать не более 3 аккаунтов NEXORA.',account_blocked:'Аккаунт заблокирован.',invalid_telegram_code:'Код неверный или устарел. Получите новый код в боте.'};return res.status(result.error==='device_account_limit'?429:result.error==='account_blocked'?403:400).json({error:result.error,message:messages[result.error]});}
+ if(result.error){const messages={device_account_limit:'На одном устройстве можно создать не более 3 аккаунтов NEXALVI.',account_blocked:'Аккаунт заблокирован.',invalid_telegram_code:'Код неверный или устарел. Получите новый код в боте.'};return res.status(result.error==='device_account_limit'?429:result.error==='account_blocked'?403:400).json({error:result.error,message:messages[result.error]});}
  issueCookieSession(res,result.token);res.clearCookie(telegramCookie,telegramCookieOptions);
  return res.json({ok:true});
 });
@@ -234,7 +234,7 @@ router.post('/v1/auth/verify-login-code', requireSameOrigin, async (req, res) =>
   if (!verified) return res.status(400).json({ error: 'invalid_or_expired_code' });
 
   await makeSession(user.rows[0].id, res);
-  return res.json({ ok: true, message: 'Вход в NEXORA ID выполнен.' });
+  return res.json({ ok: true, message: 'Вход в NEXALVI ID выполнен.' });
 });
 
 router.post('/v1/auth/resend-verification', requireSameOrigin, requireUser, async (req, res) => {

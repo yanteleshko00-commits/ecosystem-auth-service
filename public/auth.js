@@ -33,7 +33,7 @@ async function requestJson(url, options = {}) {
 
 function setMode(nextMode) {
   mode = nextMode === 'register' ? 'register' : 'login';
-  $('#heading').textContent = mode === 'login' ? 'Войти в NEXORA ID' : 'Создать NEXORA ID';
+  $('#heading').textContent = mode === 'login' ? 'Войти в NEXALVI ID' : 'Создать NEXALVI ID';
   $('#subheading').textContent = mode === 'login'
     ? 'Один аккаунт для всех сервисов. Войдите по email и паролю.'
     : 'Для регистрации обязательно подтвердите аккаунт через Telegram.';
@@ -122,5 +122,5 @@ setMode(params.get('mode') === 'register' ? 'register' : 'login');
 
 if(referralCode){
  const banner=$('#referral-banner');
- if(banner){banner.hidden=false;banner.textContent='Проверяем приглашение…';requestJson('/v1/referrals/'+encodeURIComponent(referralCode)).then(data=>{banner.textContent='Вас пригласил '+String(data.name||'пользователь NEXORA');}).catch(()=>{banner.textContent='Приглашение не найдено или временно недоступно.';});}
+ if(banner){banner.hidden=false;banner.textContent='Проверяем приглашение…';requestJson('/v1/referrals/'+encodeURIComponent(referralCode)).then(data=>{banner.textContent='Вас пригласил '+String(data.name||'пользователь NEXALVI');}).catch(()=>{banner.textContent='Приглашение не найдено или временно недоступно.';});}
 }
