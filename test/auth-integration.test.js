@@ -111,12 +111,12 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
 
    const botSessionPath='/v1/internal/telegram/session';
    const updateId=crypto.randomInt(1000000000,2000000000);
-   const request={telegramId:friendTelegramId,updateId};
-   assert.equal((await call(botSessionPath,request)).status,401);
+   const botRequest={telegramId:friendTelegramId,updateId};
+   assert.equal((await call(botSessionPath,botRequest)).status,401);
    assert.equal((await call(botSessionPath,{telegramId:0,updateId},svc)).status,400);
-   const botSession=await call(botSessionPath,request,svc);
+   const botSession=await call(botSessionPath,botRequest,svc);
    assert.equal(botSession.status,200);assert.equal(botSession.data.user.id,friendId);
-   assert.equal((await call(botSessionPath,request,svc)).status,409);
+   assert.equal((await call(botSessionPath,botRequest,svc)).status,409);
    assert.equal((await call('/v1/internal/session/validate',{userId:friendId,sessionId:botSession.data.sessionId},svc)).status,200);
    assert.equal((await call('/v1/internal/session/revoke',{userId:friendId,sessionId:botSession.data.sessionId},svc)).status,200);
    assert.equal((await call('/v1/internal/session/validate',{userId:friendId,sessionId:botSession.data.sessionId},svc)).status,401);
@@ -124,12 +124,12 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    const linkStart='/v1/internal/telegram-link/start',linkConfirm='/v1/internal/telegram-link/confirm',linkFinish='/v1/internal/telegram-link/finish';
    assert.equal((await call(linkStart,linkIdentity)).status,401);
    const linkedTelegram=crypto.randomInt(3000000000,4000000000);
-   const challenge=await call(linkStart,linkIdentity,svc);
-   assert.equal(challenge.status,200);assert.match(challenge.data.challenge,/^[A-Za-z0-9_-]{32}$/);
-   const linkProof=await call(linkConfirm,{challenge:challenge.data.challenge,telegramId:linkedTelegram},svc);
+   const linkChallenge=await call(linkStart,linkIdentity,svc);
+   assert.equal(linkChallenge.status,200);assert.match(linkChallenge.data.challenge,/^[A-Za-z0-9_-]{32}$/);
+   const linkProof=await call(linkConfirm,{challenge:linkChallenge.data.challenge,telegramId:linkedTelegram},svc);
    assert.equal(linkProof.status,200);
-   assert.equal((await call(linkFinish,{...linkIdentity,challenge:challenge.data.challenge,code:linkProof.data.code},svc)).status,200);
-   assert.equal((await call(linkFinish,{...linkIdentity,challenge:challenge.data.challenge,code:linkProof.data.code},svc)).status,400);
+   assert.equal((await call(linkFinish,{...linkIdentity,challenge:linkChallenge.data.challenge,code:linkProof.data.code},svc)).status,200);
+   assert.equal((await call(linkFinish,{...linkIdentity,challenge:linkChallenge.data.challenge,code:linkProof.data.code},svc)).status,400);
    assert.equal((await call(botSessionPath,{telegramId:linkedTelegram,updateId},svc)).data.user.id,uid);
    assert.equal(await telegramLogin(linkedTelegram,'Existing account CI'),uid);
    const friendPayment={eventId:'yookassa:ci:'+crypto.randomUUID(),userId:friendId,packageId:'mini',amountRub:99};
