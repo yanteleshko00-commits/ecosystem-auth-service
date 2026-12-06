@@ -111,10 +111,15 @@ body :is(.argosha-compose,.compose,.composer,.discovery):focus-within{outline:no
 :root.nxw-winter-active .nxw-icon-art svg{width:100%;height:100%;display:block}
 :root.nxw-winter-active .nx-eco-node .nxw-icon-art{width:20px;height:20px;flex:none}
 :root.nxw-winter-active .tile-top .nxw-icon-art{position:absolute;inset:auto 10px 10px auto;width:48px;height:48px;z-index:3;filter:drop-shadow(0 3px 6px #163a6355)}
-:root.nxw-winter-active .tile-top{position:relative}
-.nxw-track-credit{display:block;color:inherit;font-size:10px;opacity:.72;margin:-3px 0 9px;overflow-wrap:anywhere}
+:root.nxw-winter-active .tile-top{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;display:block!important;background-size:cover!important;background-position:center!important}
+.nxw-song-link{display:block;padding:9px 10px;margin-bottom:8px;border:1px solid #a1c8df;border-radius:12px;color:inherit;text-decoration:none;font-size:12px;font-weight:650}.nxw-track-credit{display:block;color:inherit;font-size:10px;opacity:.72;margin:-3px 0 9px;overflow-wrap:anywhere}
 @media(max-width:760px){body :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),textarea,[contenteditable="true"]){font-size:16px!important}:root.nxw-winter-active .tile-top .nxw-icon-art{width:34px;height:34px}}
 
+.nxw-panel.nxw-collapsed{width:auto!important;padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important}
+.nxw-panel .nxw-header,.nxw-launcher .nxw-launch{display:grid!important;place-items:center!important;width:44px!important;height:44px!important;min-width:44px!important;min-height:44px!important;border-radius:50%!important;padding:0!important;margin-left:auto!important;font-size:26px!important;line-height:1!important;letter-spacing:0!important;text-align:center!important;background:#d9efff!important;color:#215d8e!important;border:1px solid #92bddc!important;box-shadow:0 3px 14px #305b822b!important}
+.nxw-launcher[hidden],.nxw-panel .nxw-content[hidden]{display:none!important}.nxw-panel .nxw-content{max-height:calc(100dvh - 190px);overflow:auto;overscroll-behavior:contain}
+.nxw-launcher{display:flex;flex-direction:column;align-items:flex-end}.nxw-launcher .nxw-code{order:-1}
+@media(max-width:600px){.nxw-panel .nxw-header,.nxw-launcher .nxw-launch{width:42px!important;height:42px!important;min-width:42px!important;min-height:42px!important}}
 `;
 let layer=null,panel=null,launcher=null,interval=0,snow=0,snowmen=0,expanded=false,last=0;
 function make(tag,cls,parent,txt){const el=document.createElement(tag);if(cls)el.className=cls;if(txt!==undefined)el.textContent=txt;if(parent)parent.appendChild(el);return el;}
@@ -416,7 +421,7 @@ function snowPhysics(parent,onCollect){
 let physics=null;
 
 
-let winterAudio=null,musicEnabled=true,musicRunning=false;
+let winterAudio=null,musicEnabled=false,musicRunning=false;
 const trackSource='https://nexora-lobby.onrender.com/nexora-winter.js?track=1';
 function unlockMusic(){try{if(!winterAudio){winterAudio=new Audio(trackSource);winterAudio.preload='none';winterAudio.loop=true;winterAudio.volume=.30;winterAudio.addEventListener('error',()=>{musicRunning=false;const el=panel?.querySelector('.nxw-music');if(el)el.textContent='♪ Музыка: повторить';});}return true;}catch{return false;}}
 function playMusic(gesture=false){if(!musicEnabled||document.hidden||(!layer&&!gesture)||!unlockMusic())return;winterAudio.play().then(()=>{musicRunning=true;const el=panel?.querySelector('.nxw-music');if(el)el.textContent='♪ Музыка: вкл.';}).catch(()=>{musicRunning=false;const el=panel?.querySelector('.nxw-music');if(el)el.textContent='♪ Нажмите для музыки';});}
@@ -424,7 +429,7 @@ function stopMusic(){musicRunning=false;if(winterAudio){winterAudio.pause();wint
 document.addEventListener('click',e=>{if(e.isTrusted&&e.target.closest?.('#nx-secret-protocol[data-open="true"] .nx-sp-unlock')&&!layer&&musicEnabled)playMusic(true);},true);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopMusic();else if(layer&&musicEnabled)playMusic();});
 
-function setExpanded(v){expanded=v;if(panel){panel.querySelector('.nxw-content').hidden=!v;panel.querySelector('.nxw-header').setAttribute('aria-expanded',String(v));}}
+function setExpanded(v){expanded=Boolean(v);if(!panel)return;panel.querySelector('.nxw-content').hidden=!expanded;panel.classList.toggle('nxw-collapsed',!expanded);const h=panel.querySelector('.nxw-header');h.setAttribute('aria-expanded',String(expanded));h.setAttribute('aria-label',expanded?'Закрыть зимнее меню':'Открыть зимнее меню');}
 
 const iconShapes={
  chat:'<path d="M12 14h30a7 7 0 0 1 7 7v13a7 7 0 0 1-7 7H25l-9 7v-7h-4a7 7 0 0 1-7-7V21a7 7 0 0 1 7-7Z" fill="#6d6ad2"/><g fill="#fff"><circle cx="17" cy="27" r="2"/><circle cx="27" cy="27" r="2"/><circle cx="37" cy="27" r="2"/></g>',
@@ -453,9 +458,9 @@ function enable(){
  const scrollSnow=make('div','nxw-scroll-snow',layer);for(let i=0;i<(small?22:34);i++)vars(make('i','nxw-flake',scrollSnow),{'--x':((i*37+9)%100)+'%','--size':(2+i%4)+'px','--speed':(7+i%9)+'s','--delay':-(i*1.73%13)+'s','--drift':(i%2?24:-24)+'px'});
  make('div','nxw-bank',layer);make('div','nxw-forest',layer).innerHTML=tree;make('div','nxw-herd',layer).innerHTML=deer+deer;
  panel=make('aside','nxw-panel',document.body);panel.id='nxw-yard';panel.setAttribute('aria-label','Интерактивный снежный двор');vars(panel,{'--nxw-accent':profile[2]});
- const header=btn(panel,'❄ '+profile[1],'nxw-header');header.setAttribute('aria-expanded','false');
+ const header=btn(panel,'❄','nxw-header');header.setAttribute('aria-label','Открыть зимнее меню');header.setAttribute('aria-expanded','false');panel.classList.add('nxw-collapsed');
  const content=make('div','nxw-content',panel);content.hidden=true;
- const musicButton=btn(content,musicEnabled?'♪ Музыка: вкл.':'♪ Музыка: выкл.','nxw-music');musicButton.setAttribute('aria-pressed',String(musicEnabled));musicButton.addEventListener('click',()=>{if(musicEnabled&&!musicRunning){playMusic(true);return;}musicEnabled=!musicEnabled;musicButton.textContent=musicEnabled?'♪ Музыка: вкл.':'♪ Музыка: выкл.';musicButton.setAttribute('aria-pressed',String(musicEnabled));if(musicEnabled)playMusic(true);else stopMusic();});const credit=make('a','nxw-track-credit',content,'We Wish You a Merry Christmas · Starlifter & Roots in Blue (2020)');credit.href='https://commons.wikimedia.org/wiki/File:We_Wish_You_a_Merry_Christmas_(2020)_-_Starlifter_and_Roots_in_Blue_-_United_States_Air_Force_Band_of_Mid-America.mp3';credit.target='_blank';credit.rel='noopener noreferrer';
+ const musicButton=btn(content,musicEnabled?'♪ Музыка: вкл.':'♪ Музыка: выкл.','nxw-music');musicButton.setAttribute('aria-pressed',String(musicEnabled));musicButton.addEventListener('click',()=>{if(musicEnabled&&!musicRunning){playMusic(true);return;}musicEnabled=!musicEnabled;musicButton.textContent=musicEnabled?'♪ Музыка: вкл.':'♪ Музыка: выкл.';musicButton.setAttribute('aria-pressed',String(musicEnabled));if(musicEnabled)playMusic(true);else stopMusic();});const official=make('a','nxw-song-link',content,'♫ Merry Christmas — Ed Sheeran & Elton John');official.href='https://www.youtube.com/watch?v=Q_yuO8UNGmY';official.target='_blank';official.rel='noopener noreferrer';official.addEventListener('click',()=>{musicEnabled=false;stopMusic();musicButton.textContent='♪ Музыка: выкл.';musicButton.setAttribute('aria-pressed','false');});const credit=make('a','nxw-track-credit',content,'Доступная фоновая запись: We Wish You a Merry Christmas · Starlifter & Roots in Blue (2020)');credit.href='https://commons.wikimedia.org/wiki/File:We_Wish_You_a_Merry_Christmas_(2020)_-_Starlifter_and_Roots_in_Blue_-_United_States_Air_Force_Band_of_Mid-America.mp3';credit.target='_blank';credit.rel='noopener noreferrer';
  const top=make('div','nxw-top',content);make('strong','',top,'Запас снега');make('span','nxw-count',top,'0 / 100');
  const pile=btn(content,'Собрать снег','nxw-pile');const yard=make('div','nxw-figures',content);yard.setAttribute('aria-label','Ваши снеговики');
  make('p','nxw-tip',content,'Трактор перелетает небольшие промежутки между плитками. При большом разрыве падает, а снежный ком рассыпается в сугробы. Снеговика можно перетащить на сайт.');
@@ -467,11 +472,11 @@ function enable(){
  build.addEventListener('click',()=>{if(snow<20||snowmen>=3)return;snow-=20;snowmen++;const fig=btn(yard,'Снеговик','nxw-snowman');physics?.bindSnowman?.(fig,()=>fig.remove());update();});
  clear.addEventListener('click',()=>{physics?.cancel();physics?.clearSnowmen?.();snowmen=0;yard.replaceChildren();update();});stop.addEventListener('click',disable);
  interval=setInterval(()=>{const now=Date.now();if(document.hidden){last=now;return;}const gain=Math.min(5,Math.floor((now-last)/1800));if(gain>0){last+=gain*1800;collect(gain);}},650);
- if(launcher)launcher.textContent='Выключить зимний режим';update();playMusic();return true;
+ if(launcher){launcher.closest('.nxw-launcher').hidden=true;}update();playMusic();return true;
 }
 function disable(){
  const wasActive=Boolean(layer);stopMusic();document.documentElement.classList.remove('nxw-winter-active');clearSkins();tellFrames(false);
- if(interval){clearInterval(interval);interval=0;}if(physics){physics.stop();physics=null;}if(layer){layer.remove();layer=null;}if(panel){panel.remove();panel=null;}if(launcher)launcher.textContent='❄ Зимний режим';
+ if(interval){clearInterval(interval);interval=0;}if(physics){physics.stop();physics=null;}if(layer){layer.remove();layer=null;}if(panel){panel.remove();panel=null;}if(launcher){launcher.closest('.nxw-launcher').hidden=false;launcher.textContent='❄';launcher.setAttribute('aria-expanded','false');}
  if(wasActive)window.dispatchEvent(new Event('nexora:winter:closed'));
 }
 function init(){
@@ -479,12 +484,12 @@ function init(){
  const style=make('style','',document.head||document.documentElement);style.id='nxw-style';style.textContent=css;
  void refreshAccess();if(document.getElementById('nx-secret-protocol'))return;
  const dock=make('div','nxw-launcher',document.body);
- launcher=btn(dock,'❄ Зимний режим','nxw-launch');
+ launcher=btn(dock,'❄','nxw-launch');launcher.setAttribute('aria-label','Открыть зимнее меню');launcher.setAttribute('aria-expanded','false');
  const form=make('form','nxw-code',dock);form.hidden=true;
  const label=make('label','',form,'Промокод зимнего ивента'),input=make('input','',label);input.type='text';input.inputMode='numeric';input.autocomplete='off';input.maxLength=24;
  const buyLink=make('a','nxw-small',form,'Купить ранний доступ · 149 ₽');buyLink.href='https://nexora-lobby.onrender.com/#nx-secret-protocol';const apply=btn(form,'Применить','nxw-small');apply.type='submit';const message=make('p','',form);message.setAttribute('role','status');
- launcher.addEventListener('click',e=>{if(!e.isTrusted)return;if(layer){disable();return;}if(allowed()){form.hidden=true;enable();return;}form.hidden=!form.hidden;if(!form.hidden)input.focus();});
- form.addEventListener('submit',e=>{e.preventDefault();if(!e.isTrusted)return;if(input.value.trim()!=='67'){message.textContent='Промокод не найден.';return;}preview=true;try{sessionStorage.setItem('nx-winter-preview-2026','1');}catch{}message.textContent='Скидка 100%. Нажмите «Зимний режим».';});
+ launcher.addEventListener('click',e=>{if(!e.isTrusted)return;if(layer){setExpanded(!expanded);return;}form.hidden=!form.hidden;launcher.setAttribute('aria-expanded',String(!form.hidden));if(!form.hidden&&allowed()){form.hidden=true;enable();setExpanded(true);}});
+ form.addEventListener('submit',e=>{e.preventDefault();if(!e.isTrusted)return;if(input.value.trim()!=='67'){message.textContent='Промокод не найден.';return;}preview=true;try{sessionStorage.setItem('nx-winter-preview-2026','1');}catch{}message.textContent='Скидка 100%. Нажмите снежинку ещё раз для запуска.';form.hidden=true;launcher.setAttribute('aria-expanded','false');});
 }
 window.NexoraWinter2026={enable,disable,refreshAccess,isActive:()=>Boolean(layer)};
 window.addEventListener('pagehide',disable);
