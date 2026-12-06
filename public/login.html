@@ -7,8 +7,8 @@
   <meta name="theme-color" content="#f3f5f9">
   <title>NEXORA ID · Единый аккаунт</title>
   <link rel="stylesheet" href="/assets/auth.css?v=20261128-desktop">
-  <script src="/assets/auth.js?v=20261205-referral" defer></script>
-<link rel="icon" type="image/svg+xml" href="/nexora-mark.svg?v=2"><link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2"><link rel="manifest" href="/nexora.webmanifest"><script src="/nexora-winter.js" defer></script><script src="/telegram-login.js?v=1" defer></script></head>
+  <script src="/assets/auth.js?v=20261206-tg6" defer></script>
+<link rel="icon" type="image/svg+xml" href="/nexora-mark.svg?v=2"><link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2"><link rel="manifest" href="/nexora.webmanifest"><script src="/nexora-winter.js" defer></script><script src="/telegram-login.js?v=2" defer></script></head>
 <body>
   <main class="shell">
     <section class="panel">
@@ -39,15 +39,15 @@
       <section class="nx-tg-login" aria-label="Вход через Telegram">
         <button id="nx-tg-start" type="button" class="nx-tg-button"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M21.8 3.5 2.9 10.8c-1.3.5-1.3 1.2-.2 1.6l4.8 1.5 1.8 5.5c.2.6.1.8.8.8.5 0 .7-.2 1-.5l2.3-2.2 4.9 3.6c.9.5 1.5.2 1.7-.9l3.1-14.8c.3-1.4-.5-2-1.3-1.9ZM8.1 13.5l10.9-6.9c.5-.3.9-.1.5.2l-9 8.2-.3 3.3-2.1-4.8Z"/></svg><span>Войти через Telegram</span></button>
         <div id="nx-tg-pending" hidden>
-          <p>Подпишитесь на канал в боте, нажмите «Проверить подписку» и введите полученный код здесь.</p>
+          <p>Подпишитесь на канал в боте, нажмите «Проверить подписку» и введите полученный шестизначный код здесь.</p>
           <a id="nx-tg-open" href="#" rel="noreferrer">Открыть бота повторно</a>
-          <form id="nx-tg-form"><label for="nx-tg-code">Код из Telegram</label><input id="nx-tg-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required placeholder="8 цифр"><button class="primary" type="submit" id="nx-tg-finish">Подтвердить вход</button></form>
+          <form id="nx-tg-form"><label for="nx-tg-code">Код из Telegram</label><input id="nx-tg-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="6 цифр"><button class="primary" type="submit" id="nx-tg-finish">Подтвердить вход</button></form>
         </div>
         <p id="nx-tg-message" role="status" aria-live="polite"></p>
       </section>
       <div class="message" id="message" role="status" aria-live="polite"></div>
       <button class="quiet forgot hidden" id="forgot" type="button">Забыли пароль?</button>
-      <p class="footnote">После входа можно переходить между подключёнными сервисами без повторной регистрации. Сохраните пароль в надёжном месте.</p>
+      <p class="footnote">После входа можно переходить между подключёнными сервисами без повторной регистрации. Если у вас уже есть аккаунт с паролем, сохраните его в надёжном месте.</p>
     <nav class="nx-auth-footer" aria-label="Ссылки NEXORA"><a href="https://nexora-lobby-yan12312.msk1.amvera.tech/">Все инструменты</a><a href="https://nexora-lobby-yan12312.msk1.amvera.tech/docs/privacy-policy.pdf" target="_blank" rel="noopener">Конфиденциальность ↗</a></nav>
     </section>
   </main>
