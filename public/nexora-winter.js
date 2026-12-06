@@ -79,7 +79,7 @@ const css=`
 #nxw-layer .nxw-ghost svg{width:100%;height:100%}
 #nxw-layer .nxw-ghost{width:67px;height:45px}
 .nxw-panel .nxw-tip{line-height:1.35}
-.nxw-speed{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:6px 0 9px}.nxw-speed button{width:36px;font-size:19px;padding:3px}.nxw-speed-value{font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
+.nxw-speed{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:6px 0 9px}.nxw-speed button{width:36px;font-size:19px;padding:3px}.nxw-speed-value{width:0;min-width:0;flex:1;font-size:16px;font-weight:650;font-variant-numeric:tabular-nums;text-align:center;padding:6px;border:1px solid #9db9ac;border-radius:8px;background:#fff;color:#1b3029;appearance:textfield}.nxw-speed-value::-webkit-inner-spin-button,.nxw-speed-value::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}.nxw-speed-unit{font-size:13px;font-weight:700}
 .nxw-panel .nxw-snowman{background:transparent!important;border:0!important;padding:0;touch-action:none;cursor:grab}
 #nxw-layer .nxw-placed-snowman{position:absolute;width:52px;height:71px;transform:translate(-50%,-100%);pointer-events:none}
 #nxw-layer .nxw-placed-snowman svg{width:100%;height:100%}
@@ -157,30 +157,38 @@ function snowPhysics(parent,onCollect){
    if(!reducedMotion&&amount>.25&&powder.length<100)powder.push({x:r.left+r.width*(k+.5)/32,y:r.top-5,vx:j.dir*(20+Math.random()*45),vy:-35-Math.random()*35,age:0});
   }
  }
- function setSpeed(v){speed=Math.max(.5,Math.min(2,Number(v)||1));return speed;}
+ function setSpeed(v){const n=Number(v);if(Number.isFinite(n)&&n>=0)speed=n;return speed;}
  function clearSnowmen(){for(let i=jobs.length-1;i>=0;i--)if(jobs[i].kind==='snowman'){jobs[i].el?.remove();jobs.splice(i,1);}}
  function advance(j,dt){
   j.age+=dt;
-  const moving=j.kind==='tractor',floor=h-8;
-  if(j.onFloor){j.y=floor;j.vy=0;if(moving)j.x=Math.max(18,Math.min(w-18,j.x+j.dir*105*speed*dt));return;}
-  const oldX=j.x,oldY=j.y;let departed=null;
+  const moving=j.kind==='tractor',floor=h-8,lo=18,hi=Math.max(lo,w-18);
+  const clip=x=>Math.max(lo,Math.min(hi,x));
+  const rate=base=>Math.min(Number.MAX_VALUE,base*speed);
+  const travel=(x,dir,v,t)=>clip(x+dir*Math.min(w+36,v*t));
+  if(j.onFloor){j.y=floor;j.vy=0;if(moving)j.x=travel(j.x,j.dir,rate(105),dt);return;}
+  let departed=null,remaining=dt;
   if(j.ground){
-   const s=j.ground,r=s.el.getBoundingClientRect();
-   s.r=r;
-   if(!s.el.isConnected||!s.el.getClientRects().length||j.x<r.left-1||j.x>r.right+1||Math.abs(j.y-r.top)>24){departed=s;j.ground=null;j.vy=0;j.vx=moving?j.dir*75*speed:0;}
+   const s=j.ground,r=s.el.getBoundingClientRect();s.r=r;
+   if(!s.el.isConnected||!s.el.getClientRects().length||j.x<r.left-1||j.x>r.right+1||Math.abs(j.y-r.top)>24){departed=s;j.ground=null;j.vy=0;j.vx=moving?j.dir*rate(75):0;}
    else{
-    j.y=r.top;j.vx=moving?j.dir*105*speed:0;j.x+=j.vx*dt;
-    if(moving)scrape(j,s,oldX,j.x);
-    if(j.x>=r.left&&j.x<=r.right){if(moving&&j.mass>=14){const n=Math.floor(j.mass/14);j.mass-=n*14;onCollect(n);}return;}
-    departed=s;j.ground=null;j.vy=0;j.vx=moving?j.dir*75*speed:0;
+    j.y=r.top;j.vx=moving?j.dir*rate(105):0;
+    const oldX=j.x,next=travel(j.x,j.dir,Math.abs(j.vx),dt);
+    const edge=j.dir===1?r.right:r.left;
+    if(next>=r.left&&next<=r.right){j.x=next;if(moving)scrape(j,s,oldX,j.x);if(moving&&j.mass>=14){const n=Math.floor(j.mass/14);j.mass-=n*14;onCollect(n);}return;}
+    const edgeX=clip(edge);j.x=edgeX;if(moving)scrape(j,s,oldX,edgeX);
+    remaining=Math.max(0,dt-Math.abs(edgeX-oldX)/Math.max(Number.MIN_VALUE,Math.abs(j.vx)));
+    departed=s;j.ground=null;j.vy=0;j.vx=moving?j.dir*rate(75):0;
    }
-  }else{j.x+=j.vx*dt;}
-  j.x=Math.max(18,Math.min(w-18,j.x));
-  j.vy=Math.min(900,j.vy+760*dt);j.y+=j.vy*dt;
+  }
+  const oldX=j.x,oldY=j.y;
+  if(moving&&j.vx!==0)j.vx=j.dir*rate(75);
+  const airX=t=>travel(oldX,Math.sign(j.vx),Math.abs(j.vx),t);
+  j.x=airX(remaining);
+  const oldVy=j.vy;j.vy=Math.min(900,j.vy+760*remaining);j.y+=j.vy*remaining;
   if(j.y>=oldY){
-   let best=null,impact=Infinity;
-   for(const s of visible){if(s===departed)continue;const r=s.r;if(oldY>r.top+1||j.y<r.top)continue;const t=Math.max(0,Math.min(1,(r.top-oldY)/Math.max(.001,j.y-oldY)));const x=oldX+(j.x-oldX)*t;if(x<r.left||x>r.right)continue;if(t<impact){impact=t;best=s;}}
-   if(best){j.y=best.r.top;j.x=oldX+(j.x-oldX)*impact;j.vy=0;j.ground=best;if(moving)scrape(j,best,j.x,j.x);return;}
+   let best=null,impact=Infinity,impactX=j.x;
+   for(const s of visible){if(s===departed)continue;const r=s.r;if(oldY>r.top+1||j.y<r.top)continue;const t=Math.max(0,Math.min(1,(r.top-oldY)/Math.max(.001,j.y-oldY)));const x=airX(remaining*t);if(x<r.left||x>r.right)continue;if(t<impact){impact=t;impactX=x;best=s;}}
+   if(best){j.y=best.r.top;j.x=impactX;j.vy=0;j.ground=best;if(moving)scrape(j,best,j.x,j.x);return;}
   }
   if(j.y>=floor){j.y=floor;j.vy=0;j.ground=null;j.onFloor=true;if(moving&&j.mass>=14){const n=Math.floor(j.mass/14);j.mass-=n*14;onCollect(n);}}
  }
@@ -249,7 +257,7 @@ function enable(){
  const pile=btn(content,'Собрать снег','nxw-pile');const yard=make('div','nxw-figures',content);yard.setAttribute('aria-label','Ваши снеговики');
  make('p','nxw-tip',content,'Перетащите трактор или слепленного снеговика на сайт. Оба падают без опоры. Ковш поворачивается движением пальца.');
  const tools=make('div','nxw-tools',content);const tractor=btn(tools,'Трактор','nxw-tractor');physics?.bindTractor?.(tractor);const cancel=btn(tools,'Отмена','nxw-small');cancel.addEventListener('click',()=>physics?.cancel());
- let tractorSpeed=1;const speedRow=make('div','nxw-speed',content);speedRow.setAttribute('aria-label','Скорость трактора');const slower=btn(speedRow,'−','nxw-small'),speedText=make('span','nxw-speed-value',speedRow,'Скорость 1×'),faster=btn(speedRow,'+','nxw-small');slower.setAttribute('aria-label','Медленнее');faster.setAttribute('aria-label','Быстрее');function changeSpeed(delta){tractorSpeed=physics?.setSpeed?.(tractorSpeed+delta)??1;speedText.textContent='Скорость '+Number(tractorSpeed.toFixed(2))+'×';slower.disabled=tractorSpeed<=.5;faster.disabled=tractorSpeed>=2;}slower.addEventListener('click',()=>changeSpeed(-.25));faster.addEventListener('click',()=>changeSpeed(.25));
+ let tractorSpeed=1;const speedRow=make('div','nxw-speed',content);speedRow.setAttribute('aria-label','Скорость трактора');const slower=btn(speedRow,'−','nxw-small'),speedInput=make('input','nxw-speed-value',speedRow),faster=btn(speedRow,'+','nxw-small');speedInput.type='number';speedInput.min='0';speedInput.step='any';speedInput.inputMode='decimal';speedInput.value='1';speedInput.setAttribute('aria-label','Множитель скорости трактора');speedInput.title='Введите любую скорость, например 1000000';slower.setAttribute('aria-label','Медленнее');faster.setAttribute('aria-label','Быстрее');function changeSpeed(value,normalize=true){const n=Number(value);if(String(value).trim()===''||!Number.isFinite(n)||n<0)return false;tractorSpeed=physics?.setSpeed?.(n)??n;if(normalize)speedInput.value=String(tractorSpeed);slower.disabled=tractorSpeed===0;faster.disabled=tractorSpeed===Number.MAX_VALUE;return true;}speedInput.addEventListener('input',()=>changeSpeed(speedInput.value,false));speedInput.addEventListener('change',()=>{if(!changeSpeed(speedInput.value))speedInput.value=String(tractorSpeed);});function stepSpeed(dir){const delta=tractorSpeed<10?.25:Math.max(1,10**Math.floor(Math.log10(tractorSpeed)-1));changeSpeed(Math.min(Number.MAX_VALUE,Math.max(0,tractorSpeed+dir*delta)));}slower.addEventListener('click',()=>stepSpeed(-1));faster.addEventListener('click',()=>stepSpeed(1));make('span','nxw-speed-unit',speedRow,'×');
  const build=btn(content,'Слепить снеговика · 20','nxw-build');
  const actions=make('div','nxw-actions',content);const clear=btn(actions,'Очистить двор','nxw-small'),stop=btn(actions,'Выключить','nxw-small');
  header.addEventListener('click',()=>setExpanded(!expanded));pile.addEventListener('click',()=>collect(4));
