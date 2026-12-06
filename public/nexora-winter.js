@@ -214,9 +214,38 @@ function snowPhysics(parent,onCollect){
   }ctx.globalAlpha=1;
  }
  function paintEruption(){
-  eruptionTick();if(!eruptionUntil)return;const remaining=Math.max(0,eruptionUntil-Date.now()),seconds=Math.ceil(remaining/1000);if(seconds!==lastHeatSecond){lastHeatSecond=seconds;heatNotice.textContent='🌋 Лавовый режим · '+seconds+' с';}if(reducedMotion)return;
-  const duration=ERUPTION_DURATION/1000,t=Math.max(0,duration-remaining/1000),fade=Math.min(1,t*2,Math.max(0,(duration-t)/2)),count=slowDevice||mobile?22:48;
-  ctx.save();for(let i=0;i<count;i++){const seed=i*2.399963,phase=(t*.62+i*.173)%1,x=(.5+Math.sin(seed)*.48)*w+Math.sin(seed+t)*15,y=h*(1-phase),r=1.2+(i%4)*.8;ctx.globalAlpha=fade*(1-phase)*.75;ctx.fillStyle=i%3===0?'#ffeab0':i%3===1?'#ff9538':'#e95e25';ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();}ctx.restore();
+  eruptionTick();if(!eruptionUntil)return;
+  const remaining=Math.max(0,eruptionUntil-Date.now()),seconds=Math.ceil(remaining/1000);
+  if(seconds!==lastHeatSecond){lastHeatSecond=seconds;heatNotice.textContent='🌋 Лавовый режим · '+seconds+' с';}
+  if(reducedMotion)return;
+  const duration=ERUPTION_DURATION/1000,t=Math.max(0,duration-remaining/1000);
+  const fade=Math.min(1,t/.65,remaining/1300),rise=Math.min(1,t/1.15),power=Math.sin(rise*Math.PI/2),cx=w/2;
+  // The central fountain is a viewport-wide projection of the eruption, including
+  // when the actual document-bottom lava is outside the visible area.
+  const base=Math.max(h*.86,Math.min(h+18,lavaY())),height=Math.max(1,(base+h*.12)*power),top=base-height;
+  const radius=Math.max(2,Math.min(w*.105,84)),phase=t*4.2,low=slowDevice||mobile;
+  function center(q){return cx+Math.sin(q*7.5-phase)*radius*.18*q+Math.sin(q*13+t*2.3)*radius*.08*q;}
+  function width(q){return radius*(.24+.76*Math.pow(1-q,.72))*(.86+.14*Math.sin(q*12-phase*1.7));}
+  function plume(factor){const steps=low?12:20;ctx.beginPath();for(let k=0;k<=steps;k++){const q=k/steps,x=center(q)-width(q)*factor,y=base-height*q;if(k===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}for(let k=steps;k>=0;k--){const q=k/steps;ctx.lineTo(center(q)+width(q)*factor,base-height*q);}ctx.closePath();}
+  ctx.save();ctx.globalAlpha=fade*.22;
+  const halo=ctx.createRadialGradient(cx,base-height*.45,0,cx,base-height*.45,Math.max(1,Math.min(h*.62,w*.48)));
+  halo.addColorStop(0,'#ff7825');halo.addColorStop(1,'rgba(255,78,18,0)');ctx.fillStyle=halo;ctx.fillRect(0,0,w,h);
+  // Three concentric flowing layers, not a solid rectangular overlay.
+  const outer=ctx.createLinearGradient(0,top,0,base);outer.addColorStop(0,'#ffbc50');outer.addColorStop(.3,'#ff7c27');outer.addColorStop(.72,'#de3514');outer.addColorStop(1,'#92200d');
+  ctx.globalAlpha=fade*.72;ctx.fillStyle=outer;plume(1);ctx.fill();
+  const inner=ctx.createLinearGradient(0,top,0,base);inner.addColorStop(0,'#fff3b8');inner.addColorStop(.45,'#ffc04c');inner.addColorStop(1,'#ef541b');
+  ctx.globalAlpha=fade*.86;ctx.fillStyle=inner;plume(.58);ctx.fill();
+  ctx.globalAlpha=fade*.74;ctx.fillStyle='#fff0b2';plume(.19);ctx.fill();
+  // Flowing streaks clipped inside the column.
+  ctx.save();plume(.96);ctx.clip();ctx.lineCap='round';const streams=low?9:17;
+  for(let i=0;i<streams;i++){const q=(t*(.7+i%3*.12)+i*.6180339)%1,tail=Math.max(0,q-.09-(i%4)*.025),offset=Math.sin(i*2.399963)*.78;ctx.globalAlpha=fade*(.32+.15*(i%3));ctx.strokeStyle=i%3===0?'#fff9da':i%3===1?'#ffde79':'#a62a12';ctx.lineWidth=1.4+i%3;ctx.beginPath();ctx.moveTo(center(tail)+width(tail)*offset,base-height*tail);ctx.lineTo(center(q)+width(q)*offset,base-height*q);ctx.stroke();}
+  ctx.restore();
+  // Arcing side jets with ballistic splash trajectories and sparks.
+  const count=low?22:44;
+  for(let i=0;i<count;i++){const seed=i*2.399963,p=(t*(.72+(i%5)*.075)+i*.173)%1,side=i%2?1:-1,spread=radius*(.7+(i%7)*.38),x=cx+side*spread*p+Math.sin(seed)*radius*.22,y=base-height*(.35+(i%6)*.115)*4*p*(1-p),r=1.2+(i%4)*.95;ctx.globalAlpha=fade*(1-p)*.86;ctx.strokeStyle=i%3===0?'#fff3ae':i%3===1?'#ffad42':'#ed531c';ctx.lineWidth=r;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x-side*spread*.035,y+height*.035*(1-2*p));ctx.lineTo(x,y);ctx.stroke();}
+  // Expanding rings at the vent.
+  for(let i=0;i<3;i++){const q=(t*.75+i/3)%1;ctx.globalAlpha=fade*(1-q)*.47;ctx.strokeStyle=i%2?'#ff8b30':'#ffd080';ctx.lineWidth=2.2;ctx.beginPath();ctx.ellipse(cx,base-8,radius*(.55+q*1.8),Math.max(1,4+q*13),0,0,Math.PI*2);ctx.stroke();}
+  ctx.restore();
  }
  function resize(){const oldW=w;w=Math.max(1,innerWidth);h=Math.max(1,innerHeight);zoom=Math.max(1,window.visualViewport?.scale||1);mobile=w<760||matchMedia('(pointer:coarse)').matches;const budget=mobile||slowDevice?650000:1300000;dpr=Math.max(.35,Math.min(devicePixelRatio||1,mobile||slowDevice?1:1.35,Math.sqrt(budget/(w*h)),1.35/zoom));const bw=Math.max(1,Math.round(w*dpr)),bh=Math.max(1,Math.round(h*dpr));if(cv.width!==bw||cv.height!==bh){cv.width=bw;cv.height=bh;}ctx.setTransform(bw/w,0,0,bh/h,0,0);limit=zoom>1.05||slowDevice?36:mobile?40:90;frameStep=1000/(zoom>1.05||slowDevice?24:30);if(oldW>1&&Math.abs(oldW-w)>1){for(const p of particles){if(!p.falling)p.x*=w/oldW;}for(const j of jobs){if(!j.ground)j.x=Math.max(18,Math.min(w-18,j.x*w/oldW));}}syncLava();scanAt=-Infinity;}
  const cardSelector='.tile[data-tool],.plan-card,.plan,.phone-tile,.nxqp-card,.tariff,.card.composer,.card.preview,.card.preview-card,.card.history,.composer-shell,.nx-project-hero,.generator .form,.panel:not(.nxw-panel),#nx-secret-protocol';
