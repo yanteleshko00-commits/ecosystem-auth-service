@@ -656,14 +656,14 @@ router.post('/v1/internal/usage/:reservationId/finalize', requireService, async 
 // Separate one-time winter access, never credited as generation packages.
 router.post('/v1/internal/winter/grant', requirePaymentWebhook, async(req,res)=>{
  res.set('Cache-Control','no-store');
- const schema=z.object({eventId:z.string().regex(/^yookassa:\d+:[a-f0-9-]{36}$/i),userId:z.string().uuid(),amountRub:z.literal(149)});
+ const schema=z.object({eventId:z.string().regex(/^yookassa:\d+:[a-f0-9-]{36}$/i),userId:z.string().uuid(),amountRub:z.union([z.literal(149),z.literal(150)])});
  const parsed=schema.safeParse(req.body);
  if(!parsed.success)return res.status(400).json({error:'invalid_winter_payment'});
- const {eventId,userId}=parsed.data;
+ const {eventId,userId,amountRub}=parsed.data;
  const result=await transaction(async db=>{
   const u=await db.query('SELECT id FROM users WHERE id=$1 FOR UPDATE',[userId]);
   if(!u.rowCount)return {missing:true};
-  await db.query('INSERT INTO winter_payment_events(id,user_id,amount_rub) VALUES($1,$2,149) ON CONFLICT(id) DO NOTHING',[eventId,userId]);
+  await db.query('INSERT INTO winter_payment_events(id,user_id,amount_rub) VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING',[eventId,userId,parsed.data.amountRub]);
   const event=await db.query('SELECT user_id FROM winter_payment_events WHERE id=$1',[eventId]);
   if(event.rows[0]?.user_id!==userId)return {conflict:true};
   return {ok:true};
