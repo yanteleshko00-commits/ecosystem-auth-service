@@ -2,12 +2,12 @@
 'use strict';
 if(window.top!==window.self||window.NexoraWinter2026)return;
 const deadline=Date.parse('2026-12-15T00:00:00+03:00');
-let preview=false,paidAccess=false;
+let paidAccess=false;
 const activeKey='nx-winter-active-session-2026';
 function rememberActive(value){try{if(value)sessionStorage.setItem(activeKey,'1');else sessionStorage.removeItem(activeKey);}catch{}}
 function restoreActive(){try{return sessionStorage.getItem(activeKey)==='1';}catch{return false;}}
-async function refreshAccess(){try{const r=await fetch('/api/winter/access',{credentials:'same-origin',cache:'no-store'});const d=await r.json();paidAccess=r.ok&&d.unlocked===true;}catch{paidAccess=false;}return paidAccess;}
-const allowed=()=>{try{return paidAccess||preview||sessionStorage.getItem('nx-winter-preview-2026')==='1';}catch{return paidAccess||preview;}};
+async function refreshAccess(){try{const r=await fetch('/api/winter/access',{credentials:'same-origin',cache:'no-store'});const d=await r.json();paidAccess=r.ok&&d.authenticated===true&&d.unlocked===true;}catch{paidAccess=false;}if(!paidAccess&&layer)disable();return paidAccess;}
+const allowed=()=>paidAccess;
 const reduce=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 const palette=['#ffd184','#ff9e92','#a6e5bb','#b6ddff','#f9efcc'];
 const page=location.pathname+' '+document.title;
@@ -550,16 +550,16 @@ function disable(preserve=false){
 function init(){
  if(!document.body||document.getElementById('nxw-style'))return;
  const style=make('style','',document.head||document.documentElement);style.id='nxw-style';style.textContent=css;
- void refreshAccess().then(()=>{if(restoreActive()&&allowed()&&!layer)enable();});if(restoreActive()&&allowed())queueMicrotask(()=>{if(!layer)enable();});if(document.getElementById('nx-secret-protocol'))return;
+ void refreshAccess().then(()=>{if(restoreActive()&&allowed()&&!layer)enable();});if(document.getElementById('nx-secret-protocol'))return;
  const dock=make('div','nxw-launcher',document.body);
  launcher=btn(dock,'❄','nxw-launch');launcher.setAttribute('aria-label','Открыть зимнее меню');launcher.setAttribute('aria-expanded','false');
  const form=make('form','nxw-code',dock);form.hidden=true;
- const label=make('label','',form,'Промокод зимнего ивента'),input=make('input','',label);input.type='text';input.inputMode='numeric';input.autocomplete='off';input.maxLength=24;
- const buyLink=make('a','nxw-small',form,'Купить ранний доступ · 149 ₽');buyLink.href='https://nexora-lobby.onrender.com/#nx-secret-protocol';const apply=btn(form,'Применить','nxw-small');apply.type='submit';const message=make('p','',form);message.setAttribute('role','status');
- launcher.addEventListener('click',e=>{if(!e.isTrusted)return;if(layer){setExpanded(!expanded);return;}form.hidden=!form.hidden;launcher.setAttribute('aria-expanded',String(!form.hidden));if(!form.hidden&&allowed()){form.hidden=true;enable();setExpanded(true);}});
- form.addEventListener('submit',e=>{e.preventDefault();if(!e.isTrusted)return;if(input.value.trim()!=='67'){message.textContent='Промокод не найден.';return;}preview=true;try{sessionStorage.setItem('nx-winter-preview-2026','1');}catch{}message.textContent='Промокод принят. Нажмите снежинку ещё раз для запуска.';form.hidden=true;launcher.setAttribute('aria-expanded','false');});
+ const label=make('p','',form,'Войдите в NEXORA, оплатите доступ или примените промокод в лобби.');
+ const buyLink=make('a','nxw-small',form,'Купить ранний доступ · 149 ₽');buyLink.href='https://nexora-lobby.onrender.com/#nx-secret-protocol';const apply=btn(form,'Перейти в лобби','nxw-small');apply.type='submit';const message=make('p','',form);message.setAttribute('role','status');
+ launcher.addEventListener('click',async e=>{if(!e.isTrusted)return;await refreshAccess();if(layer){setExpanded(!expanded);return;}form.hidden=!form.hidden;launcher.setAttribute('aria-expanded',String(!form.hidden));if(!form.hidden&&allowed()){form.hidden=true;enable();setExpanded(true);}});
+ form.addEventListener('submit',e=>{e.preventDefault();location.assign('https://nexora-lobby.onrender.com/#nx-secret-protocol');});
 }
 window.NexoraWinter2026={enable,disable,refreshAccess,isActive:()=>Boolean(layer)};
-window.addEventListener('pagehide',()=>disable(true));window.addEventListener('pageshow',e=>{if(e.persisted&&restoreActive())void refreshAccess().then(()=>{if(allowed())enable();});});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refreshAccess();});window.addEventListener('pagehide',()=>disable(true));window.addEventListener('pageshow',e=>{if(e.persisted&&restoreActive())void refreshAccess().then(()=>{if(allowed())enable();});});
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
