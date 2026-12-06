@@ -213,38 +213,79 @@ function snowPhysics(parent,onCollect){
    const g=ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,r);const light=isLight();g.addColorStop(0,light?'rgba(145,165,183,.44)':'rgba(239,245,250,.54)');g.addColorStop(.55,light?'rgba(164,181,197,.25)':'rgba(230,240,250,.28)');g.addColorStop(1,'rgba(210,225,240,0)');ctx.fillStyle=g;ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fill();
   }ctx.globalAlpha=1;
  }
+ // Procedural lava fountain, inspired by USGS Kilauea footage and layered game VFX.
+ // Cached tiny sprites replace the former solid polygon; no video/network dependency.
+ let volcanicSprites=null;
+ function volcanicHash(i,salt){const n=Math.sin(i*127.1+salt*311.7+19.19)*43758.5453123;return n-Math.floor(n);}
+ function volcanicAtlas(){
+  if(volcanicSprites)return volcanicSprites;
+  function sprite(size,draw){const c=document.createElement('canvas');c.width=c.height=size;const g=c.getContext('2d');if(!g)return c;draw(g,size);return c;}
+  function glow(g,x,y,r,stops){const p=g.createRadialGradient(x,y,0,x,y,r);for(const [a,b] of stops)p.addColorStop(a,b);g.fillStyle=p;g.fillRect(x-r,y-r,r*2,r*2);}
+  const hot=[
+   ['rgba(255,239,174,1)','rgba(255,176,49,.95)','rgba(255,79,9,.50)'],
+   ['rgba(255,190,75,1)','rgba(249,97,19,.94)','rgba(202,40,9,.45)'],
+   ['rgba(239,106,38,1)','rgba(184,40,15,.95)','rgba(93,20,9,.38)']
+  ].map((colors,k)=>sprite(64,(g,s)=>{
+   glow(g,32,32,31,[[0,colors[0]],[.16,colors[1]],[.39,colors[2]],[1,'rgba(255,67,0,0)']]);
+   g.fillStyle=k===0?'#fff5cd':k===1?'#ff9b35':'#c84620';g.beginPath();g.moveTo(32,23);g.lineTo(39,29);g.lineTo(37,36);g.lineTo(30,40);g.lineTo(24,33);g.lineTo(27,25);g.closePath();g.fill();
+   g.fillStyle=k===0?'#fffef1':k===1?'#ffdb7b':'#ff9142';g.fillRect(29,27,5,4);
+  }));
+  const smoke=Array.from({length:3},(_,k)=>sprite(96,(g,s)=>{
+   for(let j=0;j<13;j++){const a=volcanicHash(j,k+1)*Math.PI*2,d=volcanicHash(j,k+9)*19,x=48+Math.cos(a)*d,y=48+Math.sin(a)*d,r=17+volcanicHash(j,k+20)*16;
+    glow(g,x,y,r,[[0,'rgba(48,31,31,.31)'],[.48,'rgba(49,33,33,.18)'],[1,'rgba(45,28,30,0)']]);
+   }
+   glow(g,48,62,32,[[0,'rgba(195,61,23,.20)'],[.6,'rgba(121,46,25,.07)'],[1,'rgba(115,40,20,0)']]);
+  }));
+  volcanicSprites={hot,smoke};return volcanicSprites;
+ }
+ function volcanicParticle(i,t,w,h,base,rate){
+  const born=i/rate,age=t-born;if(born<0||born>12.55||age<0)return null;
+  const r=s=>volcanicHash(i,s),kind=r(1),gravity=h*(1.60+r(2)*.42);
+  // A narrowing high-speed jet surrounded by slower, wide ballistic spatter.
+  const burst=.87+.13*Math.sin(born*5.7)+.09*Math.sin(born*13.4),ramp=Math.min(1,.32+born*1.35);
+  const reach=kind<.66?( .73+r(3)*.65):(.11+r(3)*.71);
+  const vy=Math.sqrt(2*gravity*h*reach)*burst*ramp;
+  const vx=(r(4)*2-1)*Math.min(w,h)*(kind<.66?.065:.34),flight=2*vy/gravity;
+  if(age>flight||age>3.1)return null;
+  const p=age/flight,vent=Math.min(w*.06,43),x=w*.5+(r(5)-.5)*vent+vx*age+Math.sin(age*3.4+r(6)*6.28)*vent*.13;
+  const y=base-vy*age+.5*gravity*age*age;
+  return {x,y,age,p,vx,dy:-vy+gravity*age,kind,heat:Math.max(0,1-p*.98),size:(.7+r(7)*1.5)*(kind<.66?1:1.55),flight};
+ }
  function paintEruption(){
   eruptionTick();if(!eruptionUntil)return;
   const remaining=Math.max(0,eruptionUntil-Date.now()),seconds=Math.ceil(remaining/1000);
   if(seconds!==lastHeatSecond){lastHeatSecond=seconds;heatNotice.textContent='🌋 Лавовый режим · '+seconds+' с';}
   if(reducedMotion)return;
-  const duration=ERUPTION_DURATION/1000,t=Math.max(0,duration-remaining/1000);
-  const fade=Math.min(1,t/.65,remaining/1300),rise=Math.min(1,t/1.15),power=Math.sin(rise*Math.PI/2),cx=w/2;
-  // The central fountain is a viewport-wide projection of the eruption, including
-  // when the actual document-bottom lava is outside the visible area.
-  const base=Math.max(h*.86,Math.min(h+18,lavaY())),height=Math.max(1,(base+h*.12)*power),top=base-height;
-  const radius=Math.max(2,Math.min(w*.105,84)),phase=t*4.2,low=slowDevice||mobile;
-  function center(q){return cx+Math.sin(q*7.5-phase)*radius*.18*q+Math.sin(q*13+t*2.3)*radius*.08*q;}
-  function width(q){return radius*(.24+.76*Math.pow(1-q,.72))*(.86+.14*Math.sin(q*12-phase*1.7));}
-  function plume(factor){const steps=low?12:20;ctx.beginPath();for(let k=0;k<=steps;k++){const q=k/steps,x=center(q)-width(q)*factor,y=base-height*q;if(k===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);}for(let k=steps;k>=0;k--){const q=k/steps;ctx.lineTo(center(q)+width(q)*factor,base-height*q);}ctx.closePath();}
-  ctx.save();ctx.globalAlpha=fade*.22;
-  const halo=ctx.createRadialGradient(cx,base-height*.45,0,cx,base-height*.45,Math.max(1,Math.min(h*.62,w*.48)));
-  halo.addColorStop(0,'#ff7825');halo.addColorStop(1,'rgba(255,78,18,0)');ctx.fillStyle=halo;ctx.fillRect(0,0,w,h);
-  // Three concentric flowing layers, not a solid rectangular overlay.
-  const outer=ctx.createLinearGradient(0,top,0,base);outer.addColorStop(0,'#ffbc50');outer.addColorStop(.3,'#ff7c27');outer.addColorStop(.72,'#de3514');outer.addColorStop(1,'#92200d');
-  ctx.globalAlpha=fade*.72;ctx.fillStyle=outer;plume(1);ctx.fill();
-  const inner=ctx.createLinearGradient(0,top,0,base);inner.addColorStop(0,'#fff3b8');inner.addColorStop(.45,'#ffc04c');inner.addColorStop(1,'#ef541b');
-  ctx.globalAlpha=fade*.86;ctx.fillStyle=inner;plume(.58);ctx.fill();
-  ctx.globalAlpha=fade*.74;ctx.fillStyle='#fff0b2';plume(.19);ctx.fill();
-  // Flowing streaks clipped inside the column.
-  ctx.save();plume(.96);ctx.clip();ctx.lineCap='round';const streams=low?9:17;
-  for(let i=0;i<streams;i++){const q=(t*(.7+i%3*.12)+i*.6180339)%1,tail=Math.max(0,q-.09-(i%4)*.025),offset=Math.sin(i*2.399963)*.78;ctx.globalAlpha=fade*(.32+.15*(i%3));ctx.strokeStyle=i%3===0?'#fff9da':i%3===1?'#ffde79':'#a62a12';ctx.lineWidth=1.4+i%3;ctx.beginPath();ctx.moveTo(center(tail)+width(tail)*offset,base-height*tail);ctx.lineTo(center(q)+width(q)*offset,base-height*q);ctx.stroke();}
-  ctx.restore();
-  // Arcing side jets with ballistic splash trajectories and sparks.
-  const count=low?22:44;
-  for(let i=0;i<count;i++){const seed=i*2.399963,p=(t*(.72+(i%5)*.075)+i*.173)%1,side=i%2?1:-1,spread=radius*(.7+(i%7)*.38),x=cx+side*spread*p+Math.sin(seed)*radius*.22,y=base-height*(.35+(i%6)*.115)*4*p*(1-p),r=1.2+(i%4)*.95;ctx.globalAlpha=fade*(1-p)*.86;ctx.strokeStyle=i%3===0?'#fff3ae':i%3===1?'#ffad42':'#ed531c';ctx.lineWidth=r;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x-side*spread*.035,y+height*.035*(1-2*p));ctx.lineTo(x,y);ctx.stroke();}
-  // Expanding rings at the vent.
-  for(let i=0;i<3;i++){const q=(t*.75+i/3)%1;ctx.globalAlpha=fade*(1-q)*.47;ctx.strokeStyle=i%2?'#ff8b30':'#ffd080';ctx.lineWidth=2.2;ctx.beginPath();ctx.ellipse(cx,base-8,radius*(.55+q*1.8),Math.max(1,4+q*13),0,0,Math.PI*2);ctx.stroke();}
+  const t=Math.max(0,(ERUPTION_DURATION-remaining)/1000),fade=Math.max(0,Math.min(1,t/.5,remaining/900));
+  const low=slowDevice||mobile||zoom>1.05,rate=low?86:180,base=Math.max(h*.89,Math.min(h+8,lavaY())),cx=w/2;
+  const atlas=volcanicAtlas(),scale=Math.max(.65,Math.min(1.35,h/720));
+  ctx.save();
+  // Broad, soft light from the vent; no opaque central shape.
+  const halo=ctx.createRadialGradient(cx,base-22,0,cx,base-22,Math.max(1,Math.min(w*.48,h*.48)));
+  halo.addColorStop(0,'rgba(255,133,33,.38)');halo.addColorStop(.4,'rgba(234,53,12,.17)');halo.addColorStop(1,'rgba(255,70,10,0)');
+  ctx.globalAlpha=fade;ctx.fillStyle=halo;ctx.fillRect(0,0,w,h);
+  // Slowly expanding ash and smoke clouds, behind the molten fragments.
+  const smokeRate=low?5:9,smokeLast=Math.floor(Math.min(t,13)*smokeRate);
+  for(let i=Math.max(0,smokeLast-Math.ceil(4.5*smokeRate));i<=smokeLast;i++){
+   const age=t-i/smokeRate;if(age<0||age>4.5)continue;const q=age/4.5,r=s=>volcanicHash(i,s+31),side=r(1)*2-1;
+   const x=cx+side*(18+age*Math.min(w,h)*.07)+Math.sin(age*1.7+r(3)*6.28)*22,y=base-18-age*h*(.25+r(2)*.09);
+   const size=(65+q*Math.min(w*.43,280))*(.8+r(4)*.5);
+   if(y+size<0||y-size>h)continue;ctx.globalAlpha=fade*Math.min(1,age*3)*(1-q)*.65;ctx.drawImage(atlas.smoke[i%3],x-size/2,y-size/2,size,size);
+  }
+  // Individually seeded trajectories, stable at all frame rates and screen sizes.
+  const last=Math.floor(Math.min(t,12.55)*rate),first=Math.max(0,last-Math.ceil(rate*3.1)),drawables=[];
+  for(let i=first;i<=last;i++){const p=volcanicParticle(i,t,w,h,base,rate);if(!p)continue;const size=p.size*scale;if(p.y<-40||p.y>h+35||p.x<-40||p.x>w+40)continue;drawables.push({p,size,i});}
+  // Soft red-orange layer first, hot sharp particles second.
+  for(const {p,size,i} of drawables){if(i%3!==0)continue;const d=size*10;ctx.globalAlpha=fade*(.22+.24*p.heat);ctx.drawImage(atlas.hot[p.heat>.55?1:2],p.x-d/2,p.y-d/2,d,d);}
+  for(const {p,size,i} of drawables){
+   const hot=p.heat>.76?0:p.heat>.36?1:2,d=size*5.6,stretch=1+Math.min(2.2,Math.hypot(p.vx,p.dy)/Math.max(1,h)*1.3);
+   ctx.globalAlpha=fade*Math.min(1,p.age*12)*(.76+.24*p.heat);
+   if(i%3===0){ctx.save();ctx.translate(p.x,p.y);ctx.rotate(Math.atan2(p.dy,p.vx)-Math.PI/2);ctx.drawImage(atlas.hot[hot],-d/2,-d*stretch/2,d,d*stretch);ctx.restore();}
+   else ctx.drawImage(atlas.hot[hot],p.x-d/2,p.y-d/2,d,d);
+  }
+  // Dense vent spray and cooling droplets at the lower edge.
+  const ventCount=low?16:30;
+  for(let i=0;i<ventCount;i++){const q=(t*(1.4+volcanicHash(i,4)) + volcanicHash(i,5))%1,x=cx+(volcanicHash(i,8)*2-1)*(12+q*Math.min(w*.19,115)),y=base-4-Math.sin(q*Math.PI)*h*.07,d=scale*(5+volcanicHash(i,9)*8);ctx.globalAlpha=fade*Math.min(1,(15-t)/2)*(1-q)*.75;ctx.drawImage(atlas.hot[i%2],x-d/2,y-d/2,d,d);}
   ctx.restore();
  }
  function resize(){const oldW=w;w=Math.max(1,innerWidth);h=Math.max(1,innerHeight);zoom=Math.max(1,window.visualViewport?.scale||1);mobile=w<760||matchMedia('(pointer:coarse)').matches;const budget=mobile||slowDevice?650000:1300000;dpr=Math.max(.35,Math.min(devicePixelRatio||1,mobile||slowDevice?1:1.35,Math.sqrt(budget/(w*h)),1.35/zoom));const bw=Math.max(1,Math.round(w*dpr)),bh=Math.max(1,Math.round(h*dpr));if(cv.width!==bw||cv.height!==bh){cv.width=bw;cv.height=bh;}ctx.setTransform(bw/w,0,0,bh/h,0,0);limit=zoom>1.05||slowDevice?36:mobile?40:90;frameStep=1000/(zoom>1.05||slowDevice?24:30);if(oldW>1&&Math.abs(oldW-w)>1){for(const p of particles){if(!p.falling)p.x*=w/oldW;}for(const j of jobs){if(!j.ground)j.x=Math.max(18,Math.min(w-18,j.x*w/oldW));}}syncLava();scanAt=-Infinity;}
