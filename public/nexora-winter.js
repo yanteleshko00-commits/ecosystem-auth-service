@@ -69,8 +69,7 @@ const css=`
 #nxw-layer .nxw-snowcanvas{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none}
 #nxw-layer.nxw-scrolling .nxw-snowcanvas,#nxw-layer.nxw-scrolling .nxw-placed-snowman{visibility:hidden!important}
 #nxw-layer .nxw-scroll-snow{position:absolute;inset:0;visibility:hidden}#nxw-layer.nxw-scrolling .nxw-scroll-snow{visibility:visible}#nxw-layer .nxw-scroll-snow i{box-shadow:none;background:#eef8ff} :root[data-theme='light'] #nxw-layer .nxw-scroll-snow i{background:#609fce}
-.nxw-cap-host{position:relative}
-.nxw-card-snow{position:absolute!important;inset:0 0 auto 0!important;display:block;width:100%!important;max-width:none!important;pointer-events:none!important;z-index:4;overflow:hidden;border-radius:inherit}
+.nxw-roof-snow{position:absolute!important;top:0!important;left:0!important;width:0!important;height:0!important;pointer-events:none!important;overflow:visible!important;z-index:2147478999;contain:style}.nxw-card-snow{position:absolute!important;display:block;max-width:none!important;pointer-events:none!important;overflow:visible!important;border:0!important;border-radius:0!important}
 @media(max-width:760px),(pointer:coarse){:root.nxw-winter-active :is(.tile[data-tool],.plan-card,.plan,.phone-tile,.nxqp-card){box-shadow:inset 0 1px 0 #b8d7e8!important}#nxw-layer .nxw-light{box-shadow:0 0 4px var(--c)}#nxw-layer .nxw-herd svg{filter:none}}
 .nxw-tools{display:flex;align-items:center;gap:6px;margin:6px 0}
 .nxw-tools button{flex:1;min-width:0;font-size:12px;padding:7px;line-height:1.2}
@@ -129,6 +128,7 @@ const tree='<svg viewBox="0 0 76 100" aria-hidden="true"><path d="M38 5 18 39h12
 function snowPhysics(parent,onCollect){
  const cv=document.createElement('canvas');cv.className='nxw-snowcanvas';parent.appendChild(cv);
  const ctx=cv.getContext('2d',{alpha:true});if(!ctx)return {stop(){},choose(){},cancel(){}};
+ const capPortal=document.createElement('div');capPortal.className='nxw-roof-snow';capPortal.setAttribute('aria-hidden','true');document.body.appendChild(capPortal);
  const surfaces=new Map(),particles=[],jobs=[],powder=[],balls=[],mounds=[];let visible=[],w=1,h=1,dpr=1,frame=0,last=0,scanAt=-Infinity,spawn=0,stopped=false,placing=false,targets=null,ghost=null,tractorButton=null,drag=null,modeButton=null,staticTimer=0,facing=1,speed=1,scrollLeft=window.scrollX||0,scrollTop=window.scrollY||0;
  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
  const mobile=innerWidth<760||matchMedia('(pointer:coarse)').matches,limit=mobile?48:110,frameStep=mobile?1000/30:1000/45;
@@ -138,7 +138,7 @@ function snowPhysics(parent,onCollect){
  const tractor='<svg viewBox="0 0 100 62" aria-hidden="true"><g fill="#283b43" stroke="#1b2b30" stroke-width="2"><circle cx="27" cy="47" r="13"/><circle cx="66" cy="47" r="9"/></g><g fill="#a5b6be"><circle cx="27" cy="47" r="6"/><circle cx="66" cy="47" r="4"/></g><path d="M12 37V22h31l6 9h23v14H13z" fill="#e1ae46" stroke="#ad7e2b" stroke-width="2"/><path d="M26 22V6h24l10 25H43" fill="#edc163" stroke="#ad7e2b" stroke-width="2"/><path d="M32 10h14l6 15H32z" fill="#d2e8f4" stroke="#6b8795"/><path d="M67 28v-9h5v9M73 40l12 5" stroke="#53696e" stroke-width="3"/><path d="M84 33l12 8-2 15-15-6z" fill="#9ab2bc" stroke="#546d78" stroke-width="2"/><path d="M12 28h13" stroke="#fff4b7" stroke-width="2"/></svg>';
  function resize(){w=Math.max(1,innerWidth);h=Math.max(1,innerHeight);dpr=Math.min(devicePixelRatio||1,mobile?1:1.5);cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);scanAt=-Infinity;}
  const cardSelector='.tile[data-tool],.plan-card,.plan,.phone-tile,.nxqp-card,.tariff';
- function removeCap(s){if(s.cap){s.cap.remove();s.cap=null;}if(s.positioned)s.el.classList.remove('nxw-cap-host');}
+ function removeCap(s){if(s.cap){s.cap.remove();s.cap=null;}}
  function radius(value,width,height){
   const parts=String(value||'0').trim().split(/\s+/);
   const read=(v,max)=>Math.max(0,Math.min(max,String(v).endsWith('%')?parseFloat(v)*max/100:parseFloat(v)||0));
@@ -147,7 +147,7 @@ function snowPhysics(parent,onCollect){
  function scan(){
   const nodes=[...document.querySelectorAll(selector)].filter(el=>!el.closest('#nxw-yard,#nxw-layer,.account-backdrop,[hidden],dialog')&&el.getClientRects().length);
   for(const [el,s] of surfaces)if(!el.isConnected){removeCap(s);surfaces.delete(el);}
-  visible=[];
+  visible=[];const origin=capPortal.getBoundingClientRect(),seen=new Set();
   // Read geometry before performing any writes to the DOM.
   for(const el of nodes.slice(0,100)){
    const r=el.getBoundingClientRect();if(r.width<45||r.height<10||r.right<0||r.left>w)continue;
@@ -156,8 +156,9 @@ function snowPhysics(parent,onCollect){
    if(!s){s={el,bins:new Float32Array(32),r,dirty:true,card:Boolean(el.matches?.(cardSelector))};surfaces.set(el,s);}
    const l=radius(style.borderTopLeftRadius,r.width,r.height),rr=radius(style.borderTopRightRadius,r.width,r.height);
    if(!s.l||s.l.x!==l.x||s.l.y!==l.y||s.rr.x!==rr.x||s.rr.y!==rr.y||Math.abs(s.r.width-r.width)>.5)s.dirty=true;
-   s.r=r;s.l=l;s.rr=rr;s.staticPosition=style.position==='static';s.docTop=r.top+(window.scrollY||0);s.docLeft=r.left+(window.scrollX||0);if(r.bottom>=-50&&r.top<=h+60)visible.push(s);
+   s.r=r;s.l=l;s.rr=rr;s.hidden=false;seen.add(el);s.layerX=r.left-origin.left;s.layerY=r.top-origin.top;s.docTop=r.top+(window.scrollY||0);s.docLeft=r.left+(window.scrollX||0);if(r.bottom>=-50&&r.top<=h+60)visible.push(s);
   }
+  for(const s of surfaces.values())if(!seen.has(s.el)){s.hidden=true;if(s.cap)s.cap.style.display='none';}
   visible.sort((a,b)=>a.r.top-b.r.top);
  }
  function edgeY(s,x){
@@ -166,38 +167,49 @@ function snowPhysics(parent,onCollect){
   if(right.x>0&&x>w-right.x){const q=Math.min(1,Math.max(0,(x-(w-right.x))/right.x));return right.y*(1-Math.sqrt(Math.max(0,1-q*q)));}
   return 0;
  }
+ function roofDepth(s,x){const i=Math.max(0,Math.min(31,x/s.r.width*31)),a=Math.floor(i),b=Math.min(31,a+1);const amount=s.bins[a]+(s.bins[b]-s.bins[a])*(i-a);const taper=Math.min(1,i/2,(31-i)/2);return amount*taper;}
  function capPath(s){
-  const width=s.r.width,pts=[],bottom=[];
-  const max=Math.max(...s.bins);
-  if(max<.3)return '';
+  const width=s.r.width,top=[],bottom=[];
+  if(Math.max(...s.bins)<.3)return '';
   for(let i=0;i<32;i++){
-   const x=width*i/31,curve=edgeY(s,x),amount=s.bins[i],taper=Math.min(1,(i+1)/2,(32-i)/2);
-   // Inner snow lip follows the actual border radius instead of spanning the square corners.
-   pts.push([x,curve+.6]);
-   bottom.push([x,curve+.6+amount*taper]);
+   const x=width*i/31,curve=edgeY(s,x);
+   top.push([x,curve-roofDepth(s,x)]);
+   bottom.push([x,curve]);
   }
   const point=([x,y])=>x.toFixed(1)+' '+y.toFixed(1);
   function smooth(list){let d='';for(let i=1;i<list.length-1;i++){const p=list[i],q=list[i+1];d+=' Q'+point(p)+' '+point([(p[0]+q[0])/2,(p[1]+q[1])/2]);}return d+' L'+point(list.at(-1));}
-  return 'M'+point(pts[0])+smooth(pts)+' L'+point(bottom.at(-1))+smooth(bottom.reverse())+' Z';
+  return 'M'+point(top[0])+smooth(top)+' L'+point(bottom.at(-1))+smooth(bottom.reverse())+' Z';
+ }
+ function icePath(s){
+  const w=s.r.width,points=[];
+  const count=Math.max(3,Math.min(11,Math.floor(w/31)));
+  for(let i=0;i<count;i++){
+   const x=w*(i+.55)/count,depth=roofDepth(s,x);
+   if(depth<3.2||x<5||x>w-5)continue;
+   const y=edgeY(s,x)-.4,length=Math.min(20,2+(depth-3)*(.72+((i*7)%5)*.11)),half=Math.min(3.1,1+depth*.095),tip=x+(i%2?.6:-.6);
+   points.push('M'+(x-half).toFixed(1)+' '+y.toFixed(1)+' Q'+(x-half*.65).toFixed(1)+' '+(y+length*.45).toFixed(1)+' '+tip.toFixed(1)+' '+(y+length).toFixed(1)+' Q'+(x+half*.7).toFixed(1)+' '+(y+length*.45).toFixed(1)+' '+(x+half).toFixed(1)+' '+y.toFixed(1)+' Z');
+  }
+  return points.join(' ');
  }
  function renderCardCap(s,light){
-  if(!s.card||!s.dirty&&s.capLight===light)return;
-  s.dirty=false;s.capLight=light;
+  if(!s.card||s.hidden)return;
   const path=capPath(s);
   if(!path){if(s.cap)s.cap.style.display='none';return;}
   if(!s.cap){
-   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),shape=document.createElementNS(ns,'path');
+   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),ice=document.createElementNS(ns,'path'),shape=document.createElementNS(ns,'path');
    svg.classList.add('nxw-card-snow');svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');svg.setAttribute('preserveAspectRatio','none');
-   svg.appendChild(shape);s.shape=shape;s.cap=svg;
-   if(s.staticPosition){s.el.classList.add('nxw-cap-host');s.positioned=true;}
-   s.el.appendChild(svg);
+   svg.appendChild(ice);svg.appendChild(shape);s.ice=ice;s.shape=shape;s.cap=svg;capPortal.appendChild(svg);s.dirty=true;
   }
-  const height=Math.min(s.r.height,Math.max(s.l.y,s.rr.y)+24);
-  s.cap.style.display='block';s.cap.style.height=height+'px';s.cap.setAttribute('viewBox','0 0 '+s.r.width+' '+height);
+  const height=24+Math.max(s.l.y,s.rr.y)+24;
+  s.cap.style.display='block';s.cap.style.left=s.layerX+'px';s.cap.style.top=(s.layerY-24)+'px';s.cap.style.width=s.r.width+'px';s.cap.style.height=height+'px';
+  if(!s.dirty&&s.capLight===light)return;
+  s.dirty=false;s.capLight=light;
+  s.cap.setAttribute('viewBox','0 -24 '+s.r.width+' '+height);
+  s.ice.setAttribute('d',icePath(s));s.ice.setAttribute('fill',light?'#a9d8ee':'#a3d8f6');s.ice.setAttribute('fill-opacity','.86');s.ice.setAttribute('stroke',light?'#78b1d1':'#d9f4ff');s.ice.setAttribute('stroke-width','.65');
   s.shape.setAttribute('d',path);s.shape.setAttribute('fill',light?'#a1cbe9':'#f1f8ff');s.shape.setAttribute('stroke',light?'#78a9cc':'#c3dff0');s.shape.setAttribute('stroke-width','.65');
  }
  function refreshCardCaps(){for(const s of surfaces.values())renderCardCap(s,lightTheme);}
- function offscreenWeather(){if(stopped)return;const now=Date.now(),elapsed=Math.max(0,Math.min(120,(now-weatherAt)/1000));weatherAt=now;const top=window.scrollY||0;for(const s of surfaces.values()){if(!s.el.isConnected)continue;const onScreen=s.docTop+ s.r.height>=top&&s.docTop<=top+h;if(onScreen&&!scrolling&&!document.hidden&&!reducedMotion)continue;const n=Math.min(48,Math.floor(elapsed*Math.max(.7,s.r.width/120)));for(let k=0;k<n;k++){const i=Math.floor(Math.random()*32);for(let d=-1;d<=1;d++){const idx=i+d;if(idx>=0&&idx<32)s.bins[idx]=Math.min(19,s.bins[idx]+(d===0?.85:.38));}}if(n)s.dirty=true;}if(!scrolling&&!document.hidden){readTheme();refreshCardCaps();}}
+ function offscreenWeather(){if(stopped)return;const now=Date.now(),elapsed=Math.max(0,Math.min(120,(now-weatherAt)/1000));weatherAt=now;const top=window.scrollY||0;for(const s of surfaces.values()){if(!s.el.isConnected||s.hidden)continue;const onScreen=s.docTop+ s.r.height>=top&&s.docTop<=top+h;if(onScreen&&!scrolling&&!document.hidden&&!reducedMotion)continue;const n=Math.min(48,Math.floor(elapsed*Math.max(.7,s.r.width/120)));for(let k=0;k<n;k++){const i=Math.floor(Math.random()*32);for(let d=-1;d<=1;d++){const idx=i+d;if(idx>=0&&idx<32)s.bins[idx]=Math.min(19,s.bins[idx]+(d===0?.85:.38));}}if(n)s.dirty=true;}if(!scrolling&&!document.hidden){readTheme();refreshCardCaps();}}
  function flake(){return {x:Math.random()*w,y:-8,v:36+Math.random()*60,r:1+Math.random()*2,drift:(Math.random()-.5)*25,phase:Math.random()*6.28};}
  function deposit(p,s){s.dirty=true;const r=s.r;if(p.x<r.left+5||p.x>r.right-5)return;const i=Math.max(0,Math.min(31,Math.floor((p.x-r.left)/r.width*32)));for(let k=-2;k<=2;k++){const n=i+k;if(n>=0&&n<32)s.bins[n]=Math.min(19,s.bins[n]+Math.max(.22,1.05-Math.abs(k)*.34)*(p.r*.72));}}
  function surfaceAt(x,y){return visible.filter(s=>x>=s.r.left&&x<=s.r.right&&y>=s.r.top-20&&y<=s.r.bottom).sort((a,b)=>a.r.width*a.r.height-b.r.width*b.r.height)[0];}
@@ -377,7 +389,7 @@ function snowPhysics(parent,onCollect){
   if(!reducedMotion)spawn+=dt*(mobile?13:24);while(spawn>=1&&particles.length<limit){particles.push(flake());spawn--;}spawn=Math.min(spawn,1);
   ctx.globalAlpha=.82;ctx.fillStyle=isLight()?'#609fce':'#f7fcff';ctx.beginPath();
   for(let i=particles.length-1;i>=0;i--){const p=particles[i],old=p.y;p.y+=p.v*dt;p.x+=(p.drift+Math.sin(now*.001+p.phase)*10)*dt;let hit=false;
-   for(const s of visible){const r=s.r;if(p.x<r.left+5||p.x>r.right-5)continue;const top=r.top+edgeY(s,p.x-r.left)-(s.card?0:capHeight(s,p.x));if(old<=top&&p.y>=top&&top>=0){deposit(p,s);hit=true;break;}}
+   for(const s of visible){const r=s.r;if(p.x<r.left+5||p.x>r.right-5)continue;const top=r.top+edgeY(s,p.x-r.left)-(s.card?roofDepth(s,p.x-r.left):capHeight(s,p.x));if(old<=top&&p.y>=top&&top>=0){deposit(p,s);hit=true;break;}}
    if(hit||p.y>h+10||p.x<-10||p.x>w+10){particles.splice(i,1);continue;}
    ctx.moveTo(p.x+p.r,p.y);ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
   }
@@ -399,7 +411,7 @@ function snowPhysics(parent,onCollect){
  function visibility(){if(document.hidden){if(frame)cancelAnimationFrame(frame);frame=0;}else wake();}
  resize();readTheme();scan();weatherTimer=setInterval(offscreenWeather,1500);window.addEventListener('resize',handleResize,{passive:true});window.addEventListener('scroll',pauseScroll,{passive:true,capture:true});window.visualViewport?.addEventListener('scroll',pauseScroll,{passive:true});window.visualViewport?.addEventListener('resize',handleResize,{passive:true});document.addEventListener('visibilitychange',visibility);document.addEventListener('keydown',key);
  if(!reducedMotion)frame=requestAnimationFrame(run);else{staticTimer=setInterval(()=>{if(document.hidden||scrolling)return;scan();readTheme();if(!jobs.length)ctx.clearRect(0,0,w,h);for(const s of visible){if(!jobs.length)drawCap(s);}refreshCardCaps();},1800);}
- return {bindTractor,bindSnowman,setSpeed,clearSnowmen,choose,cancel:closePlacement,stop(){stopped=true;cancelAnimationFrame(frame);clearInterval(staticTimer);clearInterval(weatherTimer);clearTimeout(scrollTimer);window.removeEventListener('resize',handleResize);window.removeEventListener('scroll',pauseScroll,true);window.visualViewport?.removeEventListener('scroll',pauseScroll);window.visualViewport?.removeEventListener('resize',handleResize);document.removeEventListener('visibilitychange',visibility);document.removeEventListener('keydown',key);closePlacement();cv.remove();for(const s of surfaces.values())removeCap(s);surfaces.clear();balls.length=0;mounds.length=0;}};
+ return {bindTractor,bindSnowman,setSpeed,clearSnowmen,choose,cancel:closePlacement,stop(){stopped=true;cancelAnimationFrame(frame);clearInterval(staticTimer);clearInterval(weatherTimer);clearTimeout(scrollTimer);window.removeEventListener('resize',handleResize);window.removeEventListener('scroll',pauseScroll,true);window.visualViewport?.removeEventListener('scroll',pauseScroll);window.visualViewport?.removeEventListener('resize',handleResize);document.removeEventListener('visibilitychange',visibility);document.removeEventListener('keydown',key);closePlacement();cv.remove();for(const s of surfaces.values())removeCap(s);capPortal.remove();surfaces.clear();balls.length=0;mounds.length=0;}};
 }
 let physics=null;
 
