@@ -704,10 +704,11 @@ router.post('/v1/console/passkeys', consoleOwner, requireService, (req, res, nex
   return consolePasskeys(req, res, next);
 });
 router.get('/v1/console/users', consoleOwner, async (req, res) => {
-  const list = await pool.query(`SELECT u.id, u.name, u.email, u.banned, u.created_at, u.subscribed_until,
-    (SELECT MAX(e.created_at) FROM usage_events e WHERE e.user_id=u.id) AS last_usage
+  const list = await pool.query(`SELECT u.id, u.name, u.email, u.banned, u.created_at, u.subscribed_until, u.free_requests_used, u.paid_credits, u.bonus_generations, u.unlimited_generations,
+    (SELECT MAX(e.created_at) FROM usage_events e WHERE e.user_id=u.id) AS last_usage,
+    (SELECT COUNT(*) FROM usage_events e WHERE e.user_id=u.id) AS usage_event_count
     FROM users u ORDER BY u.created_at DESC`);
-  res.json({users:list.rows});
+  res.json({users:list.rows.map(({free_requests_used,paid_credits,bonus_generations,unlimited_generations,...user})=>({...user,usage:accountUsage({free_requests_used,paid_credits,bonus_generations,unlimited_generations}),subscription:subscriptionStatus(user.subscribed_until)}))});
 });
 router.post('/v1/console/users', consoleOwner, async (req,res) => {
   const parsed = z.object({
