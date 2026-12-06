@@ -62,6 +62,7 @@ $('#auth-form').addEventListener('submit', async event => {
   if (mode === 'register' && !$('#name').value.trim()) return showMessage('Введите имя.');
   const originalText = submit.textContent;
   submit.disabled = true;
+  $('#forgot').disabled = true;
   submit.textContent = mode === 'login' ? 'Проверяем…' : 'Создаём аккаунт…';
   showMessage('');
   try {
@@ -72,32 +73,34 @@ $('#auth-form').addEventListener('submit', async event => {
     showMessage(error.message || 'Не удалось выполнить запрос.');
   } finally {
     submit.disabled = false;
+    $('#forgot').disabled = false;
     submit.textContent = originalText;
   }
 });
 $('#forgot').addEventListener('click', async () => {
-  const email = $('#email').value.trim();
-  if (!email) return showMessage('Сначала укажите email в поле выше.');
+  const submit = $('#submit');
+  if (submit.disabled) return;
+  const emailInput = $('#email');
+  if (!emailInput.reportValidity()) return;
+  const email = emailInput.value.trim();
+  submit.disabled = true;
+  $('#forgot').disabled = true;
+  showMessage('Запрашиваем код восстановления…');
   try {
-    const data = await requestJson('/v1/auth/forgot-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email })
-    });
-    showMessage(data.message || 'Если аккаунт существует, на него отправлен код восстановления.');
+    const data = await post('/v1/auth/forgot-password', { email });
+    showMessage(data.message || 'Код восстановления отправляется на подтверждённую почту.');
     const code = prompt('Введите шестизначный код из письма:');
     if (!code) return;
     const newPassword = prompt('Введите новый пароль (не менее 8 символов):');
     if (!newPassword) return;
-    await requestJson('/v1/auth/reset-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, code: code.trim(), newPassword })
-    });
+    await post('/v1/auth/reset-password', { email, code: code.trim(), newPassword });
     setMode('login');
     showMessage('Пароль изменён. Войдите с новым паролем.', true);
   } catch (error) {
     showMessage(error.message || 'Не удалось восстановить пароль.');
+  } finally {
+    submit.disabled = false;
+    $('#forgot').disabled = false;
   }
 });
 
@@ -108,6 +111,7 @@ function mapError(code) {
     email_not_verified: 'Сначала подтвердите электронную почту.',
     invalid_or_expired_code: 'Код неверный или срок его действия истёк.',
     invalid_verification_data: 'Введите корректный шестизначный код.',
+    invalid_reset_data: 'Проверьте шестизначный код и длину нового пароля.',
     email_delivery_unavailable: 'Письмо не отправлено. Проверьте почтовые настройки и адрес отправителя.',
     account_already_exists: 'Аккаунт уже существует. Войдите с паролем.',
     invalid_registration_data: 'Проверьте имя и email. Пароль должен содержать минимум 8 символов.',

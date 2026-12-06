@@ -323,7 +323,7 @@ router.post('/v1/auth/forgot-password', requireSameOrigin, async (req, res) => {
       });
     }
   }
-  return res.json({ ok: true, message: 'Если аккаунт существует, на него отправлен код восстановления.' });
+  return res.json({ ok: true, message: 'Если почта аккаунта подтверждена, на неё отправлен код восстановления.' });
 });
 
 router.post('/v1/auth/reset-password', requireSameOrigin, async (req, res) => {
