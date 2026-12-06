@@ -3,6 +3,9 @@
 if(window.top!==window.self||window.NexoraWinter2026)return;
 const deadline=Date.parse('2026-12-15T00:00:00+03:00');
 let preview=false,paidAccess=false;
+const activeKey='nx-winter-active-session-2026';
+function rememberActive(value){try{if(value)sessionStorage.setItem(activeKey,'1');else sessionStorage.removeItem(activeKey);}catch{}}
+function restoreActive(){try{return sessionStorage.getItem(activeKey)==='1';}catch{return false;}}
 async function refreshAccess(){try{const r=await fetch('/api/winter/access',{credentials:'same-origin',cache:'no-store'});const d=await r.json();paidAccess=r.ok&&d.unlocked===true;}catch{paidAccess=false;}return paidAccess;}
 const allowed=()=>{try{return paidAccess||preview||Date.now()>=deadline||sessionStorage.getItem('nx-winter-preview-2026')==='1';}catch{return paidAccess||preview||Date.now()>=deadline;}};
 const reduce=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -120,6 +123,8 @@ body :is(.argosha-compose,.compose,.composer,.discovery):focus-within{outline:no
 .nxw-launcher[hidden],.nxw-panel .nxw-content[hidden]{display:none!important}.nxw-panel .nxw-content{max-height:calc(100dvh - 190px);overflow:auto;overscroll-behavior:contain}
 .nxw-launcher{display:flex;flex-direction:column;align-items:flex-end}.nxw-launcher .nxw-code{order:-1}
 @media(max-width:600px){.nxw-panel .nxw-header,.nxw-launcher .nxw-launch{width:42px!important;height:42px!important;min-width:42px!important;min-height:42px!important}}
+#nxw-layer .nxw-flyby{position:absolute;top:44px;left:0;width:125px;opacity:.85;transform:translateX(-170px);animation:nxw-sleigh-flight 36s linear infinite}#nxw-layer .nxw-flyby svg{display:block;width:100%;height:auto}@keyframes nxw-sleigh-flight{0%{transform:translate(-170px,12px)}34%{transform:translate(calc(100vw + 170px),-5px)}100%{transform:translate(calc(100vw + 170px),-5px)}}@media(prefers-reduced-motion:reduce){#nxw-layer .nxw-flyby{display:none}}
+#nxw-layer .nxw-lights:before{display:none!important}.nxw-panel .nxw-content{max-height:min(65dvh,490px)}
 `;
 let layer=null,panel=null,launcher=null,interval=0,snow=0,snowmen=0,expanded=false,last=0;
 function make(tag,cls,parent,txt){const el=document.createElement(tag);if(cls)el.className=cls;if(txt!==undefined)el.textContent=txt;if(parent)parent.appendChild(el);return el;}
@@ -308,7 +313,7 @@ function snowPhysics(parent,onCollect){
  function advance(j,dt){
   j.age+=dt;
   if(j.flight&&advanceFlight(j,dt))return;
-  const moving=j.kind==='tractor',floor=h-8,lo=18,hi=Math.max(lo,w-18),span=hi-lo;
+  const moving=j.kind==='tractor',floor=Math.max(h,document.documentElement.scrollHeight||h,document.body?.scrollHeight||h)-(window.scrollY||0)-8,lo=18,hi=Math.max(lo,w-18),span=hi-lo;
   const clip=x=>Math.max(lo,Math.min(hi,x));
   const rate=base=>Math.min(Number.MAX_VALUE,base*speed);
   function reflect(x,dir,distance){
@@ -348,13 +353,13 @@ function snowPhysics(parent,onCollect){
    }
   }
   const oldX=j.x,oldY=j.y;
-  if(moving&&j.vx!==0)j.vx=j.dir*rate(75);
+  if(moving&&j.vx!==0)j.vx=j.dir*Math.min(180,rate(75));
   const air=t=>reflect(oldX,j.dir,Math.abs(j.vx)*t);
   const dest=air(remaining);j.x=dest.x;
   j.vy=Math.min(900,j.vy+760*remaining);j.y+=j.vy*remaining;
   if(j.y>=oldY){
    let best=null,impact=Infinity,impactState=dest;
-   for(const s of visible){if(s===departed)continue;const r=s.r;if(oldY>r.top+1||j.y<r.top)continue;const t=Math.max(0,Math.min(1,(r.top-oldY)/Math.max(.001,j.y-oldY)));const q=air(remaining*t);if(q.x<r.left-(moving?8:0)||q.x>r.right+(moving?8:0))continue;if(t<impact){impact=t;impactState=q;best=s;}}
+   for(const s of surfaces.values()){if(s===departed||s.hidden||!s.el.isConnected)continue;const r=s.r;if(oldY>r.top+1||j.y<r.top)continue;const t=Math.max(0,Math.min(1,(r.top-oldY)/Math.max(.001,j.y-oldY)));const q=air(remaining*t);if(q.x<r.left-(moving?8:0)||q.x>r.right+(moving?8:0))continue;if(t<impact){impact=t;impactState=q;best=s;}}
    if(best){j.y=best.r.top;j.x=impactState.x;j.dir=impactState.dir;j.vy=0;j.ground=best;if(moving)scrape(j,best,j.x,j.x);return;}
   }
   j.dir=dest.dir;
@@ -390,7 +395,7 @@ function snowPhysics(parent,onCollect){
  function bindTractor(b){tractorButton=b;b.innerHTML=tractor+'<span>Трактор</span>';bindObject(b,'tractor');}
  function bindSnowman(b,done){b.innerHTML=snowman;bindObject(b,'snowman',done);}
  function key(e){if(e.key==='Escape')closePlacement();}
- function run(now){frame=0;if(stopped||scrolling||document.hidden)return;if(now-paintAt<frameStep-2){frame=requestAnimationFrame(run);return;}paintAt=now;const dt=Math.min(.065,last?Math.max(0,(now-last)/1000):.016);last=now;const sx=window.scrollX||0,sy=window.scrollY||0;if(sx!==scrollLeft||sy!==scrollTop){for(const j of jobs){if(!j.onFloor){j.x-=sx-scrollLeft;j.y-=sy-scrollTop;if(j.flight){j.flight.fromX-=sx-scrollLeft;j.flight.fromY-=sy-scrollTop;}}}for(const b of balls){b.x-=sx-scrollLeft;b.y-=sy-scrollTop;}scrollLeft=sx;scrollTop=sy;scanAt=-Infinity;}if(now-scanAt>300){scan();readTheme();scanAt=now;}ctx.clearRect(0,0,w,h);
+ function run(now){frame=0;if(stopped||scrolling||document.hidden)return;if(now-paintAt<frameStep-2){frame=requestAnimationFrame(run);return;}paintAt=now;const dt=Math.min(.065,last?Math.max(0,(now-last)/1000):.016);last=now;const sx=window.scrollX||0,sy=window.scrollY||0;if(sx!==scrollLeft||sy!==scrollTop){for(const j of jobs){j.x-=sx-scrollLeft;j.y-=sy-scrollTop;if(j.flight){j.flight.fromX-=sx-scrollLeft;j.flight.fromY-=sy-scrollTop;}}for(const b of balls){b.x-=sx-scrollLeft;b.y-=sy-scrollTop;}scrollLeft=sx;scrollTop=sy;scanAt=-Infinity;}if(now-scanAt>300){scan();readTheme();scanAt=now;}ctx.clearRect(0,0,w,h);
   if(!reducedMotion)spawn+=dt*(mobile?13:24);while(spawn>=1&&particles.length<limit){particles.push(flake());spawn--;}spawn=Math.min(spawn,1);
   ctx.globalAlpha=.82;ctx.fillStyle=isLight()?'#609fce':'#f7fcff';ctx.beginPath();
   for(let i=particles.length-1;i>=0;i--){const p=particles[i],old=p.y;p.y+=p.v*dt;p.x+=(p.drift+Math.sin(now*.001+p.phase)*10)*dt;let hit=false;
@@ -401,7 +406,7 @@ function snowPhysics(parent,onCollect){
   ctx.fill();ctx.globalAlpha=1;
   for(const j of jobs)advance(j,dt);for(let i=balls.length-1;i>=0;i--){advanceBall(balls[i],dt);if(balls[i].mass<1)balls.splice(i,1);}for(let i=mounds.length-1;i>=0;i--){if(mounds[i].ground&&!mounds[i].ground.el.isConnected)mounds.splice(i,1);}
 
-  if(now-domAt>180){refreshCardCaps();domAt=now;}for(const s of visible)drawCap(s);for(const m of mounds)paintMound(m);for(const b of balls)paintBall(b.x,b.y,b.mass,b.spin);for(const j of jobs){if(j.kind==='snowman')renderSnowman(j);else drawTractor(j);}
+  if(now-domAt>180){refreshCardCaps();domAt=now;}for(const s of visible)drawCap(s);for(const m of mounds)paintMound(m);for(const b of balls)paintBall(b.x,b.y,b.mass,b.spin);for(const j of jobs){if(j.kind==='snowman')renderSnowman(j);else if(j.y>=-70&&j.y<=h+70)drawTractor(j);}
   for(let i=powder.length-1;i>=0;i--){const p=powder[i];p.age+=dt;if(p.age>.7){powder.splice(i,1);continue;}p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=95*dt;ctx.globalAlpha=1-p.age/.7;ctx.fillStyle=isLight()?'#609fce':'#fff';ctx.beginPath();ctx.arc(p.x,p.y,2,0,Math.PI*2);ctx.fill();}
   ctx.globalAlpha=1;frame=reducedMotion&&!jobs.length&&!balls.length?0:requestAnimationFrame(run);
  }
@@ -421,13 +426,14 @@ function snowPhysics(parent,onCollect){
 let physics=null;
 
 
-let winterAudio=null,musicEnabled=false,musicRunning=false;
+let winterAudio=null,musicEnabled=true,musicRunning=false;try{musicEnabled=sessionStorage.getItem('nx-winter-music')!=='off';}catch{}
 const trackSource='https://nexora-lobby.onrender.com/nexora-winter.js?track=1';
-function unlockMusic(){try{if(!winterAudio){winterAudio=new Audio(trackSource);winterAudio.preload='none';winterAudio.loop=true;winterAudio.volume=.30;winterAudio.addEventListener('error',()=>{musicRunning=false;const el=panel?.querySelector('.nxw-music');if(el)el.textContent='♪ Музыка: повторить';});}return true;}catch{return false;}}
+function unlockMusic(){try{if(!winterAudio){winterAudio=new Audio(trackSource);winterAudio.preload='auto';winterAudio.loop=true;winterAudio.volume=.30;winterAudio.addEventListener('error',()=>{musicRunning=false;const el=panel?.querySelector('.nxw-music');if(el)el.textContent='♪ Музыка: повторить';});}return true;}catch{return false;}}
 function playMusic(gesture=false){if(!musicEnabled||document.hidden||(!layer&&!gesture)||!unlockMusic())return;winterAudio.play().then(()=>{musicRunning=true;const el=panel?.querySelector('.nxw-music');if(el)el.textContent='♪ Музыка: вкл.';}).catch(()=>{musicRunning=false;const el=panel?.querySelector('.nxw-music');if(el)el.textContent='♪ Нажмите для музыки';});}
 function stopMusic(){musicRunning=false;if(winterAudio){winterAudio.pause();winterAudio=null;}}
 document.addEventListener('click',e=>{if(e.isTrusted&&e.target.closest?.('#nx-secret-protocol[data-open="true"] .nx-sp-unlock')&&!layer&&musicEnabled)playMusic(true);},true);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopMusic();else if(layer&&musicEnabled)playMusic();});
+document.addEventListener('pointerdown',e=>{if(e.isTrusted&&layer&&musicEnabled&&!musicRunning&&!e.target.closest?.('.nxw-music'))playMusic(true);},{passive:true,capture:true});
 
 function setExpanded(v){expanded=Boolean(v);if(!panel)return;panel.querySelector('.nxw-content').hidden=!expanded;panel.classList.toggle('nxw-collapsed',!expanded);const h=panel.querySelector('.nxw-header');h.setAttribute('aria-expanded',String(expanded));h.setAttribute('aria-label',expanded?'Закрыть зимнее меню':'Открыть зимнее меню');}
 
@@ -449,40 +455,40 @@ document.addEventListener('load',e=>{if(layer&&e.target?.tagName==='IFRAME')tell
 
 function enable(){
  if(layer||!allowed()||!document.body)return false;
- document.documentElement.classList.add('nxw-winter-active');applySkins();tellFrames(true);
+ document.documentElement.classList.add('nxw-winter-active');rememberActive(true);applySkins();tellFrames(true);
  snow=0;snowmen=0;last=Date.now();expanded=false;
  layer=make('div','',document.body);layer.id='nxw-layer';layer.setAttribute('aria-hidden','true');vars(layer,{'--nxw-accent':profile[2],'--nxw-bank':'4px'});
  const lights=make('div','nxw-lights',layer),small=innerWidth<600;
  for(let i=0;i<(small?22:42);i++)vars(make('i','nxw-light',lights),{'--c':palette[i%5],'--delay':-(i%8)*.41+'s','--offset':(5+6*Math.sin(i*.27))+'px'});
  physics=snowPhysics(layer,collect);
  const scrollSnow=make('div','nxw-scroll-snow',layer);for(let i=0;i<(small?22:34);i++)vars(make('i','nxw-flake',scrollSnow),{'--x':((i*37+9)%100)+'%','--size':(2+i%4)+'px','--speed':(7+i%9)+'s','--delay':-(i*1.73%13)+'s','--drift':(i%2?24:-24)+'px'});
- make('div','nxw-bank',layer);make('div','nxw-forest',layer).innerHTML=tree;make('div','nxw-herd',layer).innerHTML=deer+deer;
+ const sleigh=make('div','nxw-flyby',layer);sleigh.innerHTML='<svg viewBox="0 0 170 56" aria-hidden="true"><path d="M8 37h30m-20 8h32m8-10h22" stroke="#e9c473" stroke-width="2" stroke-linecap="round" opacity=".8"/><path d="M86 34q-5 10 5 13h49q12 0 14-8" fill="none" stroke="#edc46f" stroke-width="3" stroke-linecap="round"/><path d="M83 23h51l10-8-4 23H89z" fill="#be3547" stroke="#f3d18b" stroke-width="2"/><rect x="99" y="10" width="17" height="18" rx="3" fill="#4c8b74"/><path d="M106 10h4v18" stroke="#f4d68c" stroke-width="3"/><path d="M128 12q-7-10 5-11q8 1 11 13" fill="#c84051"/><circle cx="144" cy="13" r="3" fill="#fff"/><path d="M126 12h14v4h-14" fill="#fff"/><circle cx="132" cy="19" r="6" fill="#ffe4ca"/><path d="M128 22q6 8 10-1" fill="#fff"/></svg>';
  panel=make('aside','nxw-panel',document.body);panel.id='nxw-yard';panel.setAttribute('aria-label','Интерактивный снежный двор');vars(panel,{'--nxw-accent':profile[2]});
  const header=btn(panel,'❄','nxw-header');header.setAttribute('aria-label','Открыть зимнее меню');header.setAttribute('aria-expanded','false');panel.classList.add('nxw-collapsed');
  const content=make('div','nxw-content',panel);content.hidden=true;
- const musicButton=btn(content,musicEnabled?'♪ Музыка: вкл.':'♪ Музыка: выкл.','nxw-music');musicButton.setAttribute('aria-pressed',String(musicEnabled));musicButton.addEventListener('click',()=>{if(musicEnabled&&!musicRunning){playMusic(true);return;}musicEnabled=!musicEnabled;musicButton.textContent=musicEnabled?'♪ Музыка: вкл.':'♪ Музыка: выкл.';musicButton.setAttribute('aria-pressed',String(musicEnabled));if(musicEnabled)playMusic(true);else stopMusic();});const official=make('a','nxw-song-link',content,'♫ Merry Christmas — Ed Sheeran & Elton John');official.href='https://www.youtube.com/watch?v=Q_yuO8UNGmY';official.target='_blank';official.rel='noopener noreferrer';official.addEventListener('click',()=>{musicEnabled=false;stopMusic();musicButton.textContent='♪ Музыка: выкл.';musicButton.setAttribute('aria-pressed','false');});const credit=make('a','nxw-track-credit',content,'Доступная фоновая запись: We Wish You a Merry Christmas · Starlifter & Roots in Blue (2020)');credit.href='https://commons.wikimedia.org/wiki/File:We_Wish_You_a_Merry_Christmas_(2020)_-_Starlifter_and_Roots_in_Blue_-_United_States_Air_Force_Band_of_Mid-America.mp3';credit.target='_blank';credit.rel='noopener noreferrer';
+ const musicButton=btn(content,musicEnabled?'♪ Музыка: вкл.':'♪ Музыка: выкл.','nxw-music');musicButton.setAttribute('aria-pressed',String(musicEnabled));musicButton.addEventListener('click',()=>{if(musicEnabled&&!musicRunning){playMusic(true);return;}musicEnabled=!musicEnabled;try{sessionStorage.setItem('nx-winter-music',musicEnabled?'on':'off');}catch{}musicButton.textContent=musicEnabled?'♪ Музыка: вкл.':'♪ Музыка: выкл.';musicButton.setAttribute('aria-pressed',String(musicEnabled));if(musicEnabled)playMusic(true);else stopMusic();});const credit=make('a','nxw-track-credit',content,'We Wish You a Merry Christmas · Starlifter & Roots in Blue');credit.href='https://commons.wikimedia.org/wiki/File:We_Wish_You_a_Merry_Christmas_(2020)_-_Starlifter_and_Roots_in_Blue_-_United_States_Air_Force_Band_of_Mid-America.mp3';credit.target='_blank';credit.rel='noopener noreferrer';
  const top=make('div','nxw-top',content);make('strong','',top,'Запас снега');make('span','nxw-count',top,'0 / 100');
- const pile=btn(content,'Собрать снег','nxw-pile');const yard=make('div','nxw-figures',content);yard.setAttribute('aria-label','Ваши снеговики');
+ const yard=make('div','nxw-figures',content);yard.setAttribute('aria-label','Ваши снеговики');
  make('p','nxw-tip',content,'Трактор перелетает небольшие промежутки между плитками. При большом разрыве падает, а снежный ком рассыпается в сугробы. Снеговика можно перетащить на сайт.');
  const tools=make('div','nxw-tools',content);const tractor=btn(tools,'Трактор','nxw-tractor');physics?.bindTractor?.(tractor);const cancel=btn(tools,'Отмена','nxw-small');cancel.addEventListener('click',()=>physics?.cancel());
  let tractorSpeed=1;const speedRow=make('div','nxw-speed',content);speedRow.setAttribute('aria-label','Скорость трактора');const slower=btn(speedRow,'−','nxw-small'),speedInput=make('input','nxw-speed-value',speedRow),faster=btn(speedRow,'+','nxw-small');speedInput.type='number';speedInput.min='0';speedInput.step='any';speedInput.inputMode='decimal';speedInput.value='1';speedInput.setAttribute('aria-label','Множитель скорости трактора');speedInput.title='Введите любую скорость, например 1000000';slower.setAttribute('aria-label','Медленнее');faster.setAttribute('aria-label','Быстрее');function changeSpeed(value,normalize=true){const n=Number(value);if(String(value).trim()===''||!Number.isFinite(n)||n<0)return false;tractorSpeed=physics?.setSpeed?.(n)??n;if(normalize)speedInput.value=String(tractorSpeed);slower.disabled=tractorSpeed===0;faster.disabled=tractorSpeed===Number.MAX_VALUE;return true;}speedInput.addEventListener('input',()=>changeSpeed(speedInput.value,false));speedInput.addEventListener('change',()=>{if(!changeSpeed(speedInput.value))speedInput.value=String(tractorSpeed);});function stepSpeed(dir){const delta=tractorSpeed<10?.25:Math.max(1,10**Math.floor(Math.log10(tractorSpeed)-1));changeSpeed(Math.min(Number.MAX_VALUE,Math.max(0,tractorSpeed+dir*delta)));}slower.addEventListener('click',()=>stepSpeed(-1));faster.addEventListener('click',()=>stepSpeed(1));make('span','nxw-speed-unit',speedRow,'×');
  const build=btn(content,'Слепить снеговика · 20','nxw-build');
  const actions=make('div','nxw-actions',content);const clear=btn(actions,'Очистить двор','nxw-small'),stop=btn(actions,'Выключить','nxw-small');
- header.addEventListener('click',()=>setExpanded(!expanded));pile.addEventListener('click',()=>collect(4));
+ header.addEventListener('click',()=>setExpanded(!expanded));
  build.addEventListener('click',()=>{if(snow<20||snowmen>=3)return;snow-=20;snowmen++;const fig=btn(yard,'Снеговик','nxw-snowman');physics?.bindSnowman?.(fig,()=>fig.remove());update();});
  clear.addEventListener('click',()=>{physics?.cancel();physics?.clearSnowmen?.();snowmen=0;yard.replaceChildren();update();});stop.addEventListener('click',disable);
- interval=setInterval(()=>{const now=Date.now();if(document.hidden){last=now;return;}const gain=Math.min(5,Math.floor((now-last)/1800));if(gain>0){last+=gain*1800;collect(gain);}},650);
- if(launcher){launcher.closest('.nxw-launcher').hidden=true;}update();playMusic();return true;
+ // Snow is earned by the snowplow, not by an artificial collection button.
+ if(launcher){launcher.closest('.nxw-launcher').hidden=true;}update();playMusic();window.dispatchEvent(new Event('nexora:winter:opened'));return true;
 }
-function disable(){
- const wasActive=Boolean(layer);stopMusic();document.documentElement.classList.remove('nxw-winter-active');clearSkins();tellFrames(false);
+function disable(preserve=false){
+ if(preserve!==true)rememberActive(false);const wasActive=Boolean(layer);stopMusic();document.documentElement.classList.remove('nxw-winter-active');clearSkins();tellFrames(false);
  if(interval){clearInterval(interval);interval=0;}if(physics){physics.stop();physics=null;}if(layer){layer.remove();layer=null;}if(panel){panel.remove();panel=null;}if(launcher){launcher.closest('.nxw-launcher').hidden=false;launcher.textContent='❄';launcher.setAttribute('aria-expanded','false');}
  if(wasActive)window.dispatchEvent(new Event('nexora:winter:closed'));
 }
 function init(){
  if(!document.body||document.getElementById('nxw-style'))return;
  const style=make('style','',document.head||document.documentElement);style.id='nxw-style';style.textContent=css;
- void refreshAccess();if(document.getElementById('nx-secret-protocol'))return;
+ void refreshAccess().then(()=>{if(restoreActive()&&allowed())enable();});if(document.getElementById('nx-secret-protocol'))return;
  const dock=make('div','nxw-launcher',document.body);
  launcher=btn(dock,'❄','nxw-launch');launcher.setAttribute('aria-label','Открыть зимнее меню');launcher.setAttribute('aria-expanded','false');
  const form=make('form','nxw-code',dock);form.hidden=true;
@@ -492,6 +498,6 @@ function init(){
  form.addEventListener('submit',e=>{e.preventDefault();if(!e.isTrusted)return;if(input.value.trim()!=='67'){message.textContent='Промокод не найден.';return;}preview=true;try{sessionStorage.setItem('nx-winter-preview-2026','1');}catch{}message.textContent='Скидка 100%. Нажмите снежинку ещё раз для запуска.';form.hidden=true;launcher.setAttribute('aria-expanded','false');});
 }
 window.NexoraWinter2026={enable,disable,refreshAccess,isActive:()=>Boolean(layer)};
-window.addEventListener('pagehide',disable);
+window.addEventListener('pagehide',()=>disable(true));window.addEventListener('pageshow',e=>{if(e.persisted&&restoreActive())void refreshAccess().then(()=>{if(allowed())enable();});});
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();
