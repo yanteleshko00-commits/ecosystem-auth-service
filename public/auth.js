@@ -36,9 +36,12 @@ function setMode(nextMode) {
   $('#heading').textContent = mode === 'login' ? 'Войти в NEXORA ID' : 'Создать NEXORA ID';
   $('#subheading').textContent = mode === 'login'
     ? 'Один аккаунт для всех сервисов. Войдите по email и паролю.'
-    : 'Создайте аккаунт без подтверждения почты.';
-  $('#name-field').classList.toggle('hidden', mode !== 'register');
-  $('#name').required = mode === 'register';
+    : 'Для регистрации обязательно подтвердите аккаунт через Telegram.';
+  $('#auth-form').classList.toggle('hidden', mode === 'register');
+  const tgButton = $('#nx-tg-start span');
+  if (tgButton && $('#nx-tg-pending').hidden) tgButton.textContent = mode === 'register' ? 'Зарегистрироваться через Telegram' : 'Войти через Telegram';
+  $('#name-field').classList.add('hidden');
+  $('#name').required = false;
   $('#password').minLength = mode === 'register' ? 8 : 6;
   $('#password').autocomplete = mode === 'register' ? 'new-password' : 'current-password';
   $('#password').placeholder = 'Не менее ' + $('#password').minLength + ' символов';
@@ -56,16 +59,14 @@ const post = (url, body) => requestJson(url,{method:'POST',headers:{'Content-Typ
 $('#auth-form').addEventListener('submit', async event => {
   event.preventDefault();
   const submit = $('#submit');
-  if (submit.disabled) return;
+  if (submit.disabled || mode === 'register') return;
   const email = $('#email').value.trim(), password = $('#password').value;
   if (!event.currentTarget.reportValidity()) return;
-  if (mode === 'register' && !$('#name').value.trim()) return showMessage('Введите имя.');
   const originalText = submit.textContent;
   submit.disabled = true;
   submit.textContent = mode === 'login' ? 'Проверяем…' : 'Создаём аккаунт…';
   showMessage('');
   try {
-    if(mode === 'register') await post('/v1/auth/register',{name:$('#name').value.trim(),email,password,...(referralCode?{referralCode}:{})});
     await post('/v1/auth/login',{email,password});
     location.assign(nextPath);
   } catch(error) {
