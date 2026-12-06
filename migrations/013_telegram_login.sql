@@ -13,3 +13,5 @@ CREATE TABLE IF NOT EXISTS telegram_login_challenges (
  used_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS telegram_login_expiry_idx ON telegram_login_challenges(expires_at);
+
+ALTER TABLE telegram_login_challenges ADD COLUMN IF NOT EXISTS qr_login BOOLEAN NOT NULL DEFAULT FALSE;
