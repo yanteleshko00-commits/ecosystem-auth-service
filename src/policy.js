@@ -4,10 +4,22 @@ export const packages = Object.freeze({
   max: Object.freeze({ priceRub: 499, credits: 50 })
 });
 
-export function resolveUsageBucket({ freeRequestsUsed, paidCredits }) {
+export function resolveUsageBucket({ freeRequestsUsed, paidCredits, unmetered = false }) {
+  if (unmetered) return 'subscription';
   if (Number.isInteger(freeRequestsUsed) && freeRequestsUsed < 3) return 'free';
   if (Number.isInteger(paidCredits) && paidCredits > 0) return 'paid';
   return null;
+}
+
+export function accountUsage(user) {
+  const total = BigInt(user.paid_credits) + BigInt(user.bonus_generations ?? 0);
+  const credits = Number(total);
+  return {
+    freeRequestsUsed: user.free_requests_used,
+    freeRequestsRemaining: Math.max(0, 3 - user.free_requests_used),
+    paidCredits: Number.isSafeInteger(credits) ? credits : total.toString(),
+    unlimitedGenerations: user.unlimited_generations === true
+  };
 }
 
 export const subscriptionLimits=Object.freeze({requestsPerHour:30,concurrent:4});

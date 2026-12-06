@@ -1,0 +1,5 @@
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS unlimited_generations BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS bonus_generations NUMERIC(120, 0) NOT NULL DEFAULT 0 CHECK (bonus_generations >= 0);
+
+ALTER TABLE usage_events ADD COLUMN IF NOT EXISTS used_bonus_generation BOOLEAN NOT NULL DEFAULT FALSE;

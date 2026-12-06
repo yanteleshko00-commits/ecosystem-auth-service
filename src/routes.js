@@ -11,7 +11,7 @@ import {
   verifyPassword
 } from './security.js';
 import { requirePaymentWebhook, requireService } from './service-auth.js';
-import { packages, resolveUsageBucket, subscriptionStatus, reservationLimit, productNames } from './policy.js';
+import { accountUsage, packages, resolveUsageBucket, subscriptionStatus, reservationLimit, productNames } from './policy.js';
 import { clearAccountRate, takePersistentRate } from './rate-limits.js';
 import { isIP } from 'node:net';
 import { consolePasskeys } from './console-passkeys.js';
@@ -277,11 +277,11 @@ router.post('/v1/auth/logout', requireSameOrigin, async (req, res) => {
 });
 
 router.get('/v1/me', requireUser, (req, res) => {
-  const { id, name, email, free_requests_used, paid_credits, session_id, subscribed_until } = req.user;
+  const { id, name, email, session_id, subscribed_until } = req.user;
   return res.json({
     sessionId: session_id,
     user: { id, name, email },
-    usage: { freeRequestsUsed: free_requests_used, freeRequestsRemaining: Math.max(0, 3 - free_requests_used), paidCredits: paid_credits },
+    usage: accountUsage(req.user),
     packages, subscription:subscriptionStatus(subscribed_until)
   });
 });
@@ -290,7 +290,7 @@ router.get('/v1/me/subscription',requireUser,async(req,res)=>{
  res.set('Cache-Control','no-store');
  const u=req.user;
  const counts=await pool.query("SELECT COUNT(*) FILTER (WHERE created_at>NOW()-INTERVAL '1 hour')::int AS hourly,COUNT(*) FILTER (WHERE status='reserved' AND created_at>NOW()-INTERVAL '30 minutes')::int AS active FROM usage_events WHERE user_id=$1 AND created_at>NOW()-INTERVAL '1 hour'",[u.id]);
- res.json({subscription:subscriptionStatus(u.subscribed_until),usage:{freeRequestsRemaining:Math.max(0,3-u.free_requests_used),paidCredits:u.paid_credits,...counts.rows[0]},packages});
+ res.json({subscription:subscriptionStatus(u.subscribed_until),usage:{...accountUsage(u),...counts.rows[0]},packages});
 });
 
 router.patch('/v1/me', requireSameOrigin, requireUser, async (req, res) => {
@@ -404,7 +404,7 @@ router.post('/oauth/token', express.urlencoded({ extended: false }), async (req,
     const authCode = found.rows[0];
     if (!authCode || authCode.client_id !== client.clientId || authCode.redirect_uri !== body.redirect_uri || !timingSafeEqualText(authCode.code_challenge, challenge)) return null;
     await db.query('UPDATE oauth_codes SET used_at = NOW() WHERE id = $1', [authCode.id]);
-    const account = await db.query('SELECT id, name, email, free_requests_used, paid_credits, email_verified_at FROM users WHERE id = $1 AND NOT banned', [authCode.user_id]);
+    const account = await db.query('SELECT id, name, email, free_requests_used, paid_credits, bonus_generations, unlimited_generations, email_verified_at FROM users WHERE id = $1 AND NOT banned', [authCode.user_id]);
     if (!account.rowCount || !authCode.session_id) return null;
     const live = await db.query('SELECT id FROM sessions WHERE id = $1 AND user_id = $2 AND expires_at > NOW()', [authCode.session_id, authCode.user_id]);
     return live.rowCount ? { ...account.rows[0], sessionId: authCode.session_id } : null;
@@ -413,7 +413,7 @@ router.post('/oauth/token', express.urlencoded({ extended: false }), async (req,
   return res.json({
     sessionId: result.sessionId,
     user: { id: result.id, name: result.name, email: result.email, emailVerified: Boolean(result.email_verified_at) },
-    usage: { freeRequestsUsed: result.free_requests_used, freeRequestsRemaining: Math.max(0, 3 - result.free_requests_used), paidCredits: result.paid_credits }
+    usage: accountUsage(result)
   });
 });
 
@@ -421,18 +421,14 @@ router.get('/v1/internal/users/:userId/summary', requireService, async (req, res
   const parsedId = z.string().uuid().safeParse(req.params.userId);
   if (!parsedId.success) return res.status(400).json({ error: 'invalid_user_id' });
   const result = await pool.query(
-    'SELECT id, name, email, free_requests_used, paid_credits, subscribed_until FROM users WHERE id = $1 AND NOT banned',
+    'SELECT id, name, email, free_requests_used, paid_credits, bonus_generations, unlimited_generations, subscribed_until FROM users WHERE id = $1 AND NOT banned',
     [parsedId.data]
   );
   if (!result.rowCount) return res.status(404).json({ error: 'user_not_found' });
   const user = result.rows[0];
   return res.json({
     user: { id: user.id, name: user.name, email: user.email },
-    usage: {
-      freeRequestsUsed: user.free_requests_used,
-      freeRequestsRemaining: Math.max(0, 3 - user.free_requests_used),
-      paidCredits: user.paid_credits
-    },
+    usage: accountUsage(user),
     packages, subscription:subscriptionStatus(user.subscribed_until)
   });
 });
@@ -443,14 +439,14 @@ router.post('/v1/internal/session/validate', requireService, async (req, res) =>
   if (!parsed.success) return res.status(401).json({ error: 'invalid_session' });
   const { userId, sessionId } = parsed.data;
   const result = await pool.query(
-    `SELECT u.id, u.name, u.email, u.free_requests_used, u.paid_credits, u.subscribed_until
+    `SELECT u.id, u.name, u.email, u.free_requests_used, u.paid_credits, u.bonus_generations, u.unlimited_generations, u.subscribed_until
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.id = $1 AND u.id = $2 AND s.expires_at > NOW()
          AND NOT u.banned`, [sessionId, userId]);
   if (!result.rowCount) return res.status(401).json({ error: 'invalid_session' });
   const u = result.rows[0];
   res.json({ user: { id: u.id, name: u.name, email: u.email },
-    usage: { freeRequestsUsed: u.free_requests_used, freeRequestsRemaining: Math.max(0, 3 - u.free_requests_used), paidCredits: u.paid_credits }, packages,subscription:subscriptionStatus(u.subscribed_until) });
+    usage: accountUsage(u), packages,subscription:subscriptionStatus(u.subscribed_until) });
 });
 // A public invitation exposes the display name only, never email or account IDs.
 router.get('/v1/referrals/:code',async(req,res)=>{
@@ -502,7 +498,8 @@ router.post('/v1/internal/usage/reserve', requireService, async (req, res) => {
   const { userId, idempotencyKey } = parsed.data;
   const product=req.service.clientId==='projects-ian'?'project':(parsed.data.product||'argosha');
   const reservation = await transaction(async db => {
-    const account = await db.query('SELECT free_requests_used, paid_credits, subscribed_until > NOW() AS subscribed FROM users WHERE id = $1 AND NOT banned FOR UPDATE', [userId]);
+    const account = await db.query(`SELECT free_requests_used, paid_credits, bonus_generations > 0 AS has_bonus,
+      unlimited_generations, subscribed_until > NOW() AS subscribed FROM users WHERE id = $1 AND NOT banned FOR UPDATE`, [userId]);
     if (!account.rowCount) return { notFound: true };
     if(parsed.data.sessionId){const live=await db.query('SELECT id FROM sessions WHERE id=$1 AND user_id=$2 AND expires_at>NOW()',[parsed.data.sessionId,userId]);if(!live.rowCount)return {notFound:true};}
     const existing = await db.query(
@@ -515,21 +512,25 @@ router.post('/v1/internal/usage/reserve', requireService, async (req, res) => {
     const counts=await db.query("SELECT COUNT(*) FILTER (WHERE created_at>NOW()-INTERVAL '1 hour')::int AS hourly, COUNT(*) FILTER (WHERE status='reserved' AND created_at>NOW()-INTERVAL '30 minutes')::int AS active FROM usage_events WHERE user_id=$1 AND created_at>NOW()-INTERVAL '1 hour'",[userId]);
     const limited=reservationLimit(counts.rows[0]);
     if(limited)return {limited};
-    const bucket = row.subscribed ? 'subscription' : resolveUsageBucket({
+    const bucket = resolveUsageBucket({
+      unmetered: row.unlimited_generations || row.subscribed,
       freeRequestsUsed: row.free_requests_used,
-      paidCredits: row.paid_credits
+      paidCredits: row.has_bonus ? 1 : row.paid_credits
     });
+    const usedBonus = bucket === 'paid' && row.has_bonus;
     if (bucket === 'free') {
       await db.query('UPDATE users SET free_requests_used = free_requests_used + 1, updated_at = NOW() WHERE id = $1', [userId]);
+    } else if (usedBonus) {
+      await db.query('UPDATE users SET bonus_generations = bonus_generations - 1, updated_at = NOW() WHERE id = $1', [userId]);
     } else if (bucket === 'paid') {
       await db.query('UPDATE users SET paid_credits = paid_credits - 1, updated_at = NOW() WHERE id = $1', [userId]);
     } else if (!bucket) {
       return { insufficient: true };
     }
     const inserted = await db.query(
-      `INSERT INTO usage_events (user_id, service_id, idempotency_key, bucket, status, product)
-       VALUES ($1, $2, $3, $4, 'reserved', $5) RETURNING id, bucket, status`,
-      [userId, req.service.clientId, idempotencyKey, bucket, product]
+      `INSERT INTO usage_events (user_id, service_id, idempotency_key, bucket, status, product, used_bonus_generation)
+       VALUES ($1, $2, $3, $4, 'reserved', $5, $6) RETURNING id, bucket, status`,
+      [userId, req.service.clientId, idempotencyKey, bucket, product, usedBonus]
     );
     return { ...inserted.rows[0], replayed: false };
   });
@@ -547,7 +548,7 @@ router.post('/v1/internal/usage/:reservationId/finalize', requireService, async 
   }
   const result = await transaction(async db => {
     const eventResult = await db.query(
-      `SELECT id, user_id, bucket, status FROM usage_events
+      `SELECT id, user_id, bucket, status, used_bonus_generation FROM usage_events
         WHERE id = $1 AND service_id = $2 FOR UPDATE`,
       [req.params.reservationId, req.service.clientId]
     );
@@ -560,6 +561,8 @@ router.post('/v1/internal/usage/:reservationId/finalize', requireService, async 
     }
     if (event.bucket === 'free') {
       await db.query('UPDATE users SET free_requests_used = GREATEST(0, free_requests_used - 1), updated_at = NOW() WHERE id = $1', [event.user_id]);
+    } else if (event.used_bonus_generation) {
+      await db.query('UPDATE users SET bonus_generations = bonus_generations + 1, updated_at = NOW() WHERE id = $1', [event.user_id]);
     } else if (event.bucket === 'paid') {
       await db.query('UPDATE users SET paid_credits = paid_credits + 1, updated_at = NOW() WHERE id = $1', [event.user_id]);
     }
@@ -712,20 +715,66 @@ async function takePersistentRateForWorkspace(id){const q=await pool.query("SELE
 router.post('/v1/me/workspace/:id/read',requireSameOrigin,requireUser,async(req,res)=>{if(!workspaceIdSchema.safeParse(req.params.id).success)return res.status(404).json({error:'not_found'});await pool.query("UPDATE support_items SET read_at=coalesce(read_at,now()) WHERE id=$1 AND user_id=$2 AND kind<>'note'",[req.params.id,req.user.id]);res.json({ok:true});});
 router.get('/v1/console/workspace/:id',consoleOwner,async(req,res)=>{
  if(!workspaceIdSchema.safeParse(req.params.id).success)return res.status(400).json({error:'invalid_id'});
- const u=await pool.query('SELECT id,name,email,banned,paid_credits,free_requests_used,subscribed_until,created_at FROM users WHERE id=$1',[req.params.id]);if(!u.rowCount)return res.status(404).json({error:'user_not_found'});
- const data=await pool.query('SELECT '+supportSelect+' FROM support_items WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100',[req.params.id]);res.json({user:u.rows[0],items:data.rows});
+ const {rows:[account]} = await pool.query(`SELECT id,name,email,banned,paid_credits,bonus_generations,
+   unlimited_generations,free_requests_used,subscribed_until,created_at FROM users WHERE id=$1`, [req.params.id]);
+ if (!account) return res.status(404).json({error:'user_not_found'});
+ const user = {...account, paid_credits:accountUsage(account).paidCredits};
+ const data=await pool.query('SELECT '+supportSelect+' FROM support_items WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100',[req.params.id]);res.json({user,items:data.rows});
 });
 router.post('/v1/console/workspace/:id',consoleOwner,async(req,res)=>{
  if(!workspaceIdSchema.safeParse(req.params.id).success)return res.status(400).json({error:'invalid_id'});
- const parsed=z.object({kind:z.enum(['message','note','credits','project']),title:z.string().trim().min(1).max(180),body:z.string().trim().max(2000).default(''),credits:z.number().int().min(1).max(1000).optional(),projectJob:z.string().uuid().optional(),projectCap:z.string().max(512).optional(),projectOrigin:z.string().optional()}).safeParse(req.body);
+ const parsed = z.object({
+   kind:z.enum(['message','note','credits','unlimited','project']),
+   title:z.string().trim().min(1).max(180),
+   body:z.string().trim().max(2000).default(''),
+   credits:z.union([z.number().int().positive().safe(), z.string().regex(/^[1-9]\d{0,99}$/)]).optional(),
+   enabled:z.boolean().optional(),
+   requestId:z.string().uuid().optional(),
+   projectJob:z.string().uuid().optional(),
+   projectCap:z.string().max(512).optional(),
+   projectOrigin:z.string().optional()
+ }).safeParse(req.body);
  if(!parsed.success)return res.status(400).json({error:'invalid_request'});
  const d=parsed.data,id=req.params.id;
- if(d.kind==='credits'&&!d.credits||d.kind==='project'&&(!d.projectJob||!d.projectCap||!projectOrigins.has(d.projectOrigin)))return res.status(400).json({error:'invalid_request'});
- const item=await transaction(async db=>{
- const u=await db.query('SELECT id,banned FROM users WHERE id=$1 FOR UPDATE',[id]);if(!u.rowCount)return null;
- if(d.kind==='credits')await db.query('UPDATE users SET paid_credits=paid_credits+$2,updated_at=now() WHERE id=$1',[id,d.credits]);
- const result=await db.query('INSERT INTO support_items(user_id,kind,title,body,project_job,project_cap,project_origin) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING '+supportSelect,[id,d.kind,d.title,d.kind==='credits'?'Начислено дополнительных генераций: '+d.credits:d.body,d.kind==='project'?d.projectJob:null,d.kind==='project'?d.projectCap:null,d.kind==='project'?d.projectOrigin:null]);return result.rows[0];
- });if(!item)return res.status(404).json({error:'user_not_found'});res.status(201).json({item});
+ if ((d.kind === 'credits' && d.credits === undefined) ||
+     (d.kind === 'unlimited' && d.enabled === undefined) ||
+     (d.kind === 'project' && (!d.projectJob || !d.projectCap || !projectOrigins.has(d.projectOrigin)))) {
+   return res.status(400).json({error:'invalid_request'});
+ }
+
+ const grant = d.kind === 'credits';
+ const unlimited = d.kind === 'unlimited';
+ const project = d.kind === 'project';
+ const note = grant ? 'Начислено дополнительных генераций: ' + d.credits
+   : unlimited ? (d.enabled ? 'Безлимит генераций включён.' : 'Безлимит генераций отключён.') : d.body;
+ const outcome = await transaction(async db => {
+   const user = await db.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [id]);
+   if (!user.rowCount) return {missing:true};
+   const {rows:[item]} = await db.query(
+     `INSERT INTO support_items(id,user_id,kind,title,body,project_job,project_cap,project_origin)
+      VALUES(COALESCE($8::uuid,gen_random_uuid()),$1,$2,$3,$4,$5,$6,$7)
+      ON CONFLICT (id) DO NOTHING RETURNING ` + supportSelect,
+     [id, unlimited ? 'credits' : d.kind, d.title, note,
+      project ? d.projectJob : null, project ? d.projectCap : null, project ? d.projectOrigin : null, grant ? d.requestId ?? null : null]
+   );
+   if (!item) {
+     const {rows:[previous]} = await db.query(
+       'SELECT '+supportSelect+" FROM support_items WHERE id=$1 AND user_id=$2 AND kind='credits' AND body=$3",
+       [d.requestId,id,note]
+     );
+     return previous ? {item:previous,replayed:true} : {collision:true};
+   }
+   if (grant) {
+     await db.query('UPDATE users SET bonus_generations=bonus_generations+$2::numeric,updated_at=now() WHERE id=$1', [id,String(d.credits)]);
+   }
+   if (unlimited) {
+     await db.query('UPDATE users SET unlimited_generations=$2,updated_at=now() WHERE id=$1', [id,d.enabled]);
+   }
+   return {item};
+ });
+ if (outcome.missing) return res.status(404).json({error:'user_not_found'});
+ if (outcome.collision) return res.status(409).json({error:'grant_conflict'});
+ res.status(outcome.replayed ? 200 : 201).json({item:outcome.item});
 });
 router.get('/v1/me/workspace/:id/project',requireUser,async(req,res)=>{
  res.set('Cache-Control','no-store');if(!workspaceIdSchema.safeParse(req.params.id).success)return res.status(404).json({error:'not_found'});

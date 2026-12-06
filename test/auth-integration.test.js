@@ -111,6 +111,43 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
 
    const adminHeaders={Authorization:'Bearer '+consoleSecret};
    const adminPath='/v1/console/users';
+   const workspace='/v1/console/workspace/'+secondFriendId;
+   const friendSession=(await pool.query('SELECT id FROM sessions WHERE user_id=$1',[secondFriendId])).rows[0].id;
+   const large='90071992547409910001';
+   const grant={kind:'credits',title:'Тестовое начисление',credits:large,requestId:crypto.randomUUID()};
+   assert.equal((await call(workspace,grant)).status,403);
+   assert.equal((await call(workspace,{...grant,credits:'0'},adminHeaders)).status,400);
+   assert.equal((await call(workspace,{...grant,credits:1,requestId:crypto.randomUUID()},adminHeaders)).status,201);
+   const duplicate=await Promise.all([call(workspace,grant,adminHeaders),call(workspace,grant,adminHeaders)]);
+   assert.deepEqual(duplicate.map(r=>r.status).sort(),[200,201]);
+   assert.equal(duplicate[0].data.item.id,duplicate[1].data.item.id);
+   assert.equal((await call(workspace,{...grant,credits:'2'},adminHeaders)).status,409);
+   await pool.query('UPDATE users SET free_requests_used=3 WHERE id=$1',[secondFriendId]);
+   const reserveFriend=()=>call('/v1/internal/usage/reserve',{
+     userId:secondFriendId,sessionId:friendSession,idempotencyKey:crypto.randomUUID()
+   },svc);
+   const accountBonus=async()=> (await pool.query('SELECT bonus_generations,paid_credits FROM users WHERE id=$1',[secondFriendId])).rows[0];
+   const bonusBefore=(BigInt(large)+1n).toString();
+   const paidBefore=(await accountBonus()).paid_credits;
+   assert.equal((await accountBonus()).bonus_generations,bonusBefore);
+   const exactUsage=(await call('/v1/internal/session/validate',{userId:secondFriendId,sessionId:friendSession},svc)).data.usage;
+   assert.equal(exactUsage.paidCredits,(BigInt(bonusBefore)+BigInt(paidBefore)).toString());
+   assert.equal(exactUsage.unlimitedGenerations,false);
+
+   const mode={kind:'unlimited',title:'Тестовый безлимит'};
+   assert.equal((await call(workspace,{...mode,enabled:true},adminHeaders)).status,201);
+   const unmetered=await reserveFriend();
+   assert.equal(unmetered.status,200);
+   assert.equal((await accountBonus()).bonus_generations,bonusBefore);
+   assert.equal((await call('/v1/internal/session/validate',{userId:secondFriendId,sessionId:friendSession},svc)).data.usage.unlimitedGenerations,true);
+   assert.equal((await call(workspace,{...mode,enabled:false},adminHeaders)).status,201);
+   const debited=await reserveFriend();
+   assert.equal(debited.status,200);
+   assert.deepEqual(await accountBonus(),{paid_credits:paidBefore,bonus_generations:large});
+   for(const event of [unmetered,debited]){
+     assert.equal((await call('/v1/internal/usage/'+event.data.reservationId+'/finalize',{outcome:'failure'},svc)).status,200);
+   }
+   assert.deepEqual(await accountBonus(),{paid_credits:paidBefore,bonus_generations:bonusBefore});
    const forget={id:uid,action:'forget',confirmation:email};
    assert.equal((await call(adminPath,forget)).status,403);
    assert.equal((await call(adminPath,{id:uid,action:'forget'},adminHeaders)).status,400);
