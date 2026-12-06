@@ -79,6 +79,13 @@ const css=`
 #nxw-layer .nxw-ghost svg{width:100%;height:100%}
 #nxw-layer .nxw-ghost{width:67px;height:45px}
 .nxw-panel .nxw-tip{line-height:1.35}
+.nxw-speed{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:6px 0 9px}.nxw-speed button{width:36px;font-size:19px;padding:3px}.nxw-speed-value{font-size:12px;font-weight:650;font-variant-numeric:tabular-nums}
+.nxw-panel .nxw-snowman{background:transparent!important;border:0!important;padding:0;touch-action:none;cursor:grab}
+#nxw-layer .nxw-placed-snowman{position:absolute;width:52px;height:71px;transform:translate(-50%,-100%);pointer-events:none}
+#nxw-layer .nxw-placed-snowman svg{width:100%;height:100%}
+#nxw-layer .nxw-ghost-man{width:52px;height:71px}
+:root[data-theme="light"] #nxw-layer .nxw-bank{background:radial-gradient(ellipse at 10% 100%,#94bfe0 0 54%,transparent 56%),radial-gradient(ellipse at 90% 100%,#b4d7ed 0 50%,transparent 52%);background-size:140px 100%,180px 100%}
+@media(prefers-color-scheme:light){:root:not([data-theme="dark"]) #nxw-layer .nxw-bank{background:radial-gradient(ellipse at 10% 100%,#94bfe0 0 54%,transparent 56%),radial-gradient(ellipse at 90% 100%,#b4d7ed 0 50%,transparent 52%);background-size:140px 100%,180px 100%}}
 @media(max-width:600px){#nxw-layer .nxw-herd{width:124px}#nxw-layer .nxw-herd svg{width:62px}}
 @media(prefers-reduced-motion:reduce){#nxw-layer .nxw-herd,#nxw-layer .nxw-herd .nxw-leg,#nxw-layer .nxw-herd .nxw-deer-body{animation:none!important}#nxw-layer .nxw-herd{transform:none;left:8px}}
 
@@ -95,10 +102,10 @@ const tree='<svg viewBox="0 0 76 100" aria-hidden="true"><path d="M38 5 18 39h12
 function snowPhysics(parent,onCollect){
  const cv=document.createElement('canvas');cv.className='nxw-snowcanvas';parent.appendChild(cv);
  const ctx=cv.getContext('2d',{alpha:true});if(!ctx)return {stop(){},choose(){},cancel(){}};
- const surfaces=new Map(),particles=[],jobs=[],powder=[];let visible=[],w=1,h=1,dpr=1,frame=0,last=0,scanAt=-Infinity,spawn=0,stopped=false,placing=false,targets=null,ghost=null,tractorButton=null,drag=null,modeButton=null,staticTimer=0,facing=1,scrollLeft=window.scrollX||0,scrollTop=window.scrollY||0;
+ const surfaces=new Map(),particles=[],jobs=[],powder=[];let visible=[],w=1,h=1,dpr=1,frame=0,last=0,scanAt=-Infinity,spawn=0,stopped=false,placing=false,targets=null,ghost=null,tractorButton=null,drag=null,modeButton=null,staticTimer=0,facing=1,speed=1,scrollLeft=window.scrollX||0,scrollTop=window.scrollY||0;
  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
  const limit=innerWidth<600?85:150;
- const selector='.tile[data-tool],.plan-card,.plan[data-plan],.card.composer,.card.preview,.card.preview-card,.card.history,.panel:not(.nxw-panel),.composer-shell,.nx-project-hero,.generator .form,.phone-tile,.tariff,.nxqp-card,#nx-secret-protocol';
+ const selector='.tile[data-tool],.plan-card,.plan[data-plan],.card.composer,.card.preview,.card.preview-card,.card.history,.panel:not(.nxw-panel),.composer-shell,.nx-project-hero,.generator .form,.phone-tile,.tariff,.nxqp-card,#nx-secret-protocol,.footer,.footer-col,.footer-col summary,.footer-link,.footer-bottom,.site-footer,.nx-project-footer,.nx-footer-links,footer,footer summary,footer a,footer button';
  const tractor='<svg viewBox="0 0 100 62" aria-hidden="true"><g fill="#283b43" stroke="#1b2b30" stroke-width="2"><circle cx="27" cy="47" r="13"/><circle cx="66" cy="47" r="9"/></g><g fill="#a5b6be"><circle cx="27" cy="47" r="6"/><circle cx="66" cy="47" r="4"/></g><path d="M12 37V22h31l6 9h23v14H13z" fill="#e1ae46" stroke="#ad7e2b" stroke-width="2"/><path d="M26 22V6h24l10 25H43" fill="#edc163" stroke="#ad7e2b" stroke-width="2"/><path d="M32 10h14l6 15H32z" fill="#d2e8f4" stroke="#6b8795"/><path d="M67 28v-9h5v9M73 40l12 5" stroke="#53696e" stroke-width="3"/><path d="M84 33l12 8-2 15-15-6z" fill="#9ab2bc" stroke="#546d78" stroke-width="2"/><path d="M12 28h13" stroke="#fff4b7" stroke-width="2"/></svg>';
  function resize(){w=Math.max(1,innerWidth);h=Math.max(1,innerHeight);dpr=Math.min(devicePixelRatio||1,2);cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);scanAt=-Infinity;}
  function scan(){
@@ -106,7 +113,7 @@ function snowPhysics(parent,onCollect){
   for(const [el] of surfaces)if(!el.isConnected)surfaces.delete(el);
   visible=[];
   for(const el of nodes.slice(0,100)){
-   const r=el.getBoundingClientRect();if(r.width<65||r.height<28||r.bottom<0||r.top>h+35||r.right<0||r.left>w)continue;
+   const r=el.getBoundingClientRect();if(r.width<45||r.height<10||r.bottom<0||r.top>h+35||r.right<0||r.left>w)continue;
    if(getComputedStyle(el).visibility==='hidden')continue;
    let s=surfaces.get(el);
    if(!s){s={el,bins:new Float32Array(32),r};surfaces.set(el,s);}
@@ -123,23 +130,24 @@ function snowPhysics(parent,onCollect){
   ctx.beginPath();ctx.moveTo(r.left+4,r.top+2);
   for(let i=0;i<32;i++){const x=r.left+4+(r.width-8)*i/31;const edge=Math.min(1,(i+1)/3,(32-i)/3);const y=r.top-s.bins[i]*edge;ctx.lineTo(x,y);}
   ctx.lineTo(r.right-4,r.top+2);ctx.closePath();
-  const g=ctx.createLinearGradient(0,r.top-max,0,r.top+2);g.addColorStop(0,'#ffffff');g.addColorStop(.65,'#edf6ff');g.addColorStop(1,'#c9e3f5');ctx.fillStyle=g;ctx.shadowColor='#779cb944';ctx.shadowBlur=3;ctx.fill();ctx.shadowBlur=0;
+  const light=isLight();const g=ctx.createLinearGradient(0,r.top-max,0,r.top+2);g.addColorStop(0,light?'#a7d1ef':'#ffffff');g.addColorStop(.65,light?'#79b3dd':'#edf6ff');g.addColorStop(1,light?'#5796c4':'#c9e3f5');ctx.fillStyle=g;ctx.shadowColor=light?'#6599bd55':'#779cb944';ctx.shadowBlur=3;ctx.fill();ctx.shadowBlur=0;if(light){ctx.strokeStyle='#6ba1ca';ctx.lineWidth=.6;ctx.stroke();}
  }
+ function isLight(){const theme=document.documentElement.dataset.theme;return theme==='light'||(theme!=='dark'&&!matchMedia('(prefers-color-scheme: dark)').matches);}
  function drawTractor(job){ctx.save();ctx.translate(job.x,job.y-15);ctx.scale(.67*job.dir,.67);
   ctx.fillStyle='#283b43';for(const [a,b,c] of [[-13,12,10],[14,12,7]]){ctx.beginPath();ctx.arc(a,b,c,0,Math.PI*2);ctx.fill();}
   ctx.fillStyle='#9fb5bd';for(const [a,b,c] of [[-13,12,4],[14,12,3]]){ctx.beginPath();ctx.arc(a,b,c,0,Math.PI*2);ctx.fill();}
   ctx.fillStyle='#e7b650';ctx.fillRect(-24,-8,42,18);ctx.fillRect(-14,-24,19,18);ctx.fillStyle='#d5efff';ctx.fillRect(-11,-21,12,11);ctx.fillStyle='#586f78';ctx.fillRect(11,-15,4,8);ctx.beginPath();ctx.moveTo(20,1);ctx.lineTo(32,-3);ctx.lineTo(30,18);ctx.lineTo(18,14);ctx.closePath();ctx.fill();ctx.restore();
  }
 
- function place(x,y,dir){
+ function place(x,y,dir,kind='tractor'){
   if(!Number.isFinite(x)||!Number.isFinite(y))return;
-  scan();if(jobs.length>=6)retire(jobs.shift());
-  const j={x:Math.max(0,Math.min(w,x)),y:Math.max(0,Math.min(h,y)),dir:dir===-1?-1:1,vx:0,vy:0,ground:null,age:0,mass:0};
+  scan();if(kind==='tractor'){const tractors=jobs.filter(j=>j.kind==='tractor');if(tractors.length>=6){const first=tractors[0];retire(first);jobs.splice(jobs.indexOf(first),1);}}
+  const j={kind,x:Math.max(18,Math.min(w-18,x)),y:Math.max(0,Math.min(h-8,y)),dir:dir===-1?-1:1,vx:0,vy:0,ground:null,onFloor:false,age:0,mass:0};
   // A drop just above the roof rests on it; otherwise gravity handles landing.
   for(const s of visible){const r=s.r;if(j.x>=r.left&&j.x<=r.right&&j.y>=r.top-7&&j.y<=r.top+7){j.y=r.top;j.ground=s;break;}}
-  jobs.push(j);if(reducedMotion&&!frame){last=0;frame=requestAnimationFrame(run);}
+  jobs.push(j);if(reducedMotion&&!frame){last=0;frame=requestAnimationFrame(run);}return j;
  }
- function retire(j){if(j)onCollect(Math.max(0,Math.min(100,Math.round(j.mass/14))));}
+ function retire(j){if(j&&j.kind==='tractor')onCollect(Math.max(0,Math.min(100,Math.round(j.mass/14))));}
  function scrape(j,s,oldX,newX){
   const r=s.r,front=j.dir*17,a=Math.min(oldX+front,newX+front)-8,b=Math.max(oldX+front,newX+front)+8;
   if(b<r.left||a>r.right)return;
@@ -149,65 +157,80 @@ function snowPhysics(parent,onCollect){
    if(!reducedMotion&&amount>.25&&powder.length<100)powder.push({x:r.left+r.width*(k+.5)/32,y:r.top-5,vx:j.dir*(20+Math.random()*45),vy:-35-Math.random()*35,age:0});
   }
  }
+ function setSpeed(v){speed=Math.max(.5,Math.min(2,Number(v)||1));return speed;}
+ function clearSnowmen(){for(let i=jobs.length-1;i>=0;i--)if(jobs[i].kind==='snowman'){jobs[i].el?.remove();jobs.splice(i,1);}}
  function advance(j,dt){
   j.age+=dt;
+  const moving=j.kind==='tractor',floor=h-8;
+  if(j.onFloor){j.y=floor;j.vy=0;if(moving)j.x=Math.max(18,Math.min(w-18,j.x+j.dir*105*speed*dt));return;}
   const oldX=j.x,oldY=j.y;let departed=null;
   if(j.ground){
-   const s=j.ground,r=s.r;
-   if(!s.el.isConnected||!visible.includes(s)||j.x<r.left-1||j.x>r.right+1||Math.abs(j.y-r.top)>18){departed=s;j.ground=null;j.vy=0;j.vx=j.dir*75;}
+   const s=j.ground,r=s.el.getBoundingClientRect();
+   s.r=r;
+   if(!s.el.isConnected||!s.el.getClientRects().length||j.x<r.left-1||j.x>r.right+1||Math.abs(j.y-r.top)>24){departed=s;j.ground=null;j.vy=0;j.vx=moving?j.dir*75*speed:0;}
    else{
-    j.y=r.top;j.vx=j.dir*105;j.x+=j.vx*dt;scrape(j,s,oldX,j.x);
-    if(j.x>=r.left&&j.x<=r.right)return;
-    departed=s;j.ground=null;j.vy=0;j.vx=j.dir*75;
+    j.y=r.top;j.vx=moving?j.dir*105*speed:0;j.x+=j.vx*dt;
+    if(moving)scrape(j,s,oldX,j.x);
+    if(j.x>=r.left&&j.x<=r.right){if(moving&&j.mass>=14){const n=Math.floor(j.mass/14);j.mass-=n*14;onCollect(n);}return;}
+    departed=s;j.ground=null;j.vy=0;j.vx=moving?j.dir*75*speed:0;
    }
   }else{j.x+=j.vx*dt;}
+  j.x=Math.max(18,Math.min(w-18,j.x));
   j.vy=Math.min(900,j.vy+760*dt);j.y+=j.vy*dt;
-  // Swept vertical collision prevents tunnelling through lower platforms.
   if(j.y>=oldY){
    let best=null,impact=Infinity;
    for(const s of visible){if(s===departed)continue;const r=s.r;if(oldY>r.top+1||j.y<r.top)continue;const t=Math.max(0,Math.min(1,(r.top-oldY)/Math.max(.001,j.y-oldY)));const x=oldX+(j.x-oldX)*t;if(x<r.left||x>r.right)continue;if(t<impact){impact=t;best=s;}}
-   if(best){j.y=best.r.top;j.x=oldX+(j.x-oldX)*impact;j.vy=0;j.ground=best;scrape(j,best,j.x,j.x);}
+   if(best){j.y=best.r.top;j.x=oldX+(j.x-oldX)*impact;j.vy=0;j.ground=best;if(moving)scrape(j,best,j.x,j.x);return;}
   }
+  if(j.y>=floor){j.y=floor;j.vy=0;j.ground=null;j.onFloor=true;if(moving&&j.mass>=14){const n=Math.floor(j.mass/14);j.mass-=n*14;onCollect(n);}}
+ }
+ function renderSnowman(j){
+  if(!j.el){j.el=document.createElement('div');j.el.className='nxw-placed-snowman';j.el.innerHTML=snowman;j.el.setAttribute('aria-hidden','true');parent.appendChild(j.el);}
+  j.el.style.left=j.x+'px';j.el.style.top=j.y+'px';
+  j.el.style.visibility=j.y<-4||j.y>h+3?'hidden':'visible';
  }
  function closePlacement(){placing=false;drag=null;if(targets){targets.remove();targets=null;}if(ghost){ghost.remove();ghost=null;}if(modeButton)modeButton.setAttribute('aria-pressed','false');}
- function createGhost(){if(!ghost){ghost=document.createElement('div');ghost.className='nxw-ghost';ghost.innerHTML=tractor;parent.appendChild(ghost);}}
- function moveGhost(x,y){createGhost();ghost.style.left=x+'px';ghost.style.top=y+'px';ghost.style.transform='translate(-50%,-96%) scaleX('+facing+')';}
+ function createGhost(kind){if(!ghost){ghost=document.createElement('div');ghost.className='nxw-ghost'+(kind==='snowman'?' nxw-ghost-man':'');ghost.innerHTML=kind==='snowman'?snowman:tractor;parent.appendChild(ghost);}}
+ function moveGhost(x,y,kind){createGhost(kind);ghost.style.left=x+'px';ghost.style.top=y+'px';ghost.style.transform='translate(-50%,-96%) scaleX('+(kind==='tractor'?facing:1)+')';}
  function turn(dx){if(Math.abs(dx)>=5)facing=dx<0?-1:1;}
- function choose(b){
+ function choose(b,kind='tractor',done){
   if(placing){closePlacement();return;}modeButton=b;placing=true;b.setAttribute('aria-pressed','true');
-  targets=document.createElement('div');targets.className='nxw-placement nxw-free-placement';targets.setAttribute('role','presentation');targets.setAttribute('aria-label','Поставьте трактор в любой точке экрана');
-  parent.appendChild(targets);let px=null,py=null,down=null;
-  targets.addEventListener('pointermove',e=>{if(px!==null&&Math.abs(e.clientX-px)>=5){turn(e.clientX-px);px=e.clientX;}else if(px===null)px=e.clientX;py=e.clientY;moveGhost(e.clientX,e.clientY);});
-  targets.addEventListener('pointerdown',e=>{if(e.button!==0)return;down=e.pointerId;px=e.clientX;py=e.clientY;moveGhost(px,py);try{targets.setPointerCapture(e.pointerId);}catch{}e.preventDefault();});
-  targets.addEventListener('pointerup',e=>{if(down!==e.pointerId)return;place(e.clientX,e.clientY,facing);closePlacement();e.preventDefault();});
+  targets=document.createElement('div');targets.className='nxw-placement nxw-free-placement';targets.setAttribute('role','presentation');targets.setAttribute('aria-label','Поставьте объект в любой точке экрана');
+  parent.appendChild(targets);let px=null,down=null;
+  targets.addEventListener('pointermove',e=>{if(kind==='tractor'&&px!==null&&Math.abs(e.clientX-px)>=5){turn(e.clientX-px);px=e.clientX;}else if(px===null)px=e.clientX;moveGhost(e.clientX,e.clientY,kind);});
+  targets.addEventListener('pointerdown',e=>{if(e.button!==0)return;down=e.pointerId;px=e.clientX;moveGhost(px,e.clientY,kind);try{targets.setPointerCapture(e.pointerId);}catch{}e.preventDefault();});
+  targets.addEventListener('pointerup',e=>{if(down!==e.pointerId)return;const j=place(e.clientX,e.clientY,facing,kind);closePlacement();if(j&&done)done();e.preventDefault();});
   targets.addEventListener('pointercancel',closePlacement);
-  // Mouse hover shows the current bucket direction before clicking.
  }
- function bindTractor(b){tractorButton=b;b.innerHTML=tractor+'<span>Трактор</span>';b.setAttribute('aria-pressed','false');b.setAttribute('aria-label','Перетащите трактор куда угодно, поверните движением пальца');let down=null,moved=false,px=0;
-  b.addEventListener('pointerdown',e=>{if(e.button!==0)return;down={id:e.pointerId,x:e.clientX,y:e.clientY};px=e.clientX;moved=false;try{b.setPointerCapture(e.pointerId);}catch{}});
-  b.addEventListener('pointermove',e=>{if(!down||e.pointerId!==down.id)return;if(!moved&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<8)return;if(!moved){moved=true;closePlacement();drag=true;modeButton=b;b.setAttribute('aria-pressed','true');}if(Math.abs(e.clientX-px)>=5){turn(e.clientX-px);px=e.clientX;}moveGhost(e.clientX,e.clientY);e.preventDefault();});
-  b.addEventListener('pointerup',e=>{if(!down||e.pointerId!==down.id)return;down=null;if(moved){place(e.clientX,e.clientY,facing);closePlacement();e.preventDefault();}});
+ function bindObject(b,kind,done){
+  b.setAttribute('aria-pressed','false');b.setAttribute('aria-label',kind==='tractor'?'Перетащите трактор куда угодно, поверните движением пальца':'Перетащите снеговика на сайт');let down=null,moved=false,px=0,used=false;
+  const finish=()=>{if(kind==='snowman'){used=true;if(done)done();}};
+  b.addEventListener('pointerdown',e=>{if(used||e.button!==0)return;down={id:e.pointerId,x:e.clientX,y:e.clientY};px=e.clientX;moved=false;try{b.setPointerCapture(e.pointerId);}catch{}});
+  b.addEventListener('pointermove',e=>{if(!down||e.pointerId!==down.id)return;if(!moved&&Math.hypot(e.clientX-down.x,e.clientY-down.y)<8)return;if(!moved){moved=true;closePlacement();drag=true;modeButton=b;b.setAttribute('aria-pressed','true');}if(kind==='tractor'&&Math.abs(e.clientX-px)>=5){turn(e.clientX-px);px=e.clientX;}moveGhost(e.clientX,e.clientY,kind);e.preventDefault();});
+  b.addEventListener('pointerup',e=>{if(!down||e.pointerId!==down.id)return;down=null;if(moved){const j=place(e.clientX,e.clientY,facing,kind);closePlacement();if(j)finish();e.preventDefault();}});
   b.addEventListener('pointercancel',()=>{down=null;closePlacement();});
-  b.addEventListener('click',e=>{if(moved){moved=false;e.preventDefault();return;}choose(b);});
+  b.addEventListener('click',e=>{if(used||moved){moved=false;e.preventDefault();return;}choose(b,kind,finish);});
  }
+ function bindTractor(b){tractorButton=b;b.innerHTML=tractor+'<span>Трактор</span>';bindObject(b,'tractor');}
+ function bindSnowman(b,done){b.innerHTML=snowman;bindObject(b,'snowman',done);}
  function key(e){if(e.key==='Escape')closePlacement();}
- function run(now){if(stopped)return;if(document.hidden){last=now;frame=requestAnimationFrame(run);return;}const dt=Math.min(.05,last?Math.max(0,(now-last)/1000):.016);last=now;const sx=window.scrollX||0,sy=window.scrollY||0;if(sx!==scrollLeft||sy!==scrollTop){for(const j of jobs){j.x-=sx-scrollLeft;j.y-=sy-scrollTop;}scrollLeft=sx;scrollTop=sy;scanAt=-Infinity;}if(now-scanAt>120){scan();scanAt=now;}ctx.clearRect(0,0,w,h);
+ function run(now){if(stopped)return;if(document.hidden){last=now;frame=requestAnimationFrame(run);return;}const dt=Math.min(.05,last?Math.max(0,(now-last)/1000):.016);last=now;const sx=window.scrollX||0,sy=window.scrollY||0;if(sx!==scrollLeft||sy!==scrollTop){for(const j of jobs){if(!j.onFloor){j.x-=sx-scrollLeft;j.y-=sy-scrollTop;}}scrollLeft=sx;scrollTop=sy;scanAt=-Infinity;}if(now-scanAt>120){scan();scanAt=now;}ctx.clearRect(0,0,w,h);
   if(!reducedMotion)spawn+=dt*(w<600?22:34);while(spawn>=1&&particles.length<limit){particles.push(flake());spawn--;}spawn=Math.min(spawn,1);
   for(let i=particles.length-1;i>=0;i--){const p=particles[i],old=p.y;p.y+=p.v*dt;p.x+=(p.drift+Math.sin(now*.001+p.phase)*10)*dt;let hit=false;
    for(const s of visible){const r=s.r;if(p.x<r.left+5||p.x>r.right-5)continue;const top=r.top-capHeight(s,p.x);if(old<=top&&p.y>=top&&top>=0){deposit(p,s);hit=true;break;}}
    if(hit||p.y>h+10||p.x<-10||p.x>w+10){particles.splice(i,1);continue;}
-   ctx.globalAlpha=.72;ctx.fillStyle='#f7fcff';ctx.shadowColor='#8cb7d2';ctx.shadowBlur=2;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
+   ctx.globalAlpha=.86;ctx.fillStyle=isLight()?'#609fce':'#f7fcff';ctx.shadowColor=isLight()?'#6c9db8':'#8cb7d2';ctx.shadowBlur=2;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
   }
   ctx.globalAlpha=1;
-  for(let i=jobs.length-1;i>=0;i--){const j=jobs[i];advance(j,dt);if(j.y>h+70||j.x<-70||j.x>w+70||j.age>45){retire(j);jobs.splice(i,1);}}
+  for(const j of jobs)advance(j,dt);
 
-  for(const s of visible)drawCap(s);for(const j of jobs)drawTractor(j);
-  for(let i=powder.length-1;i>=0;i--){const p=powder[i];p.age+=dt;if(p.age>.7){powder.splice(i,1);continue;}p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=95*dt;ctx.globalAlpha=1-p.age/.7;ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(p.x,p.y,2,0,Math.PI*2);ctx.fill();}
+  for(const s of visible)drawCap(s);for(const j of jobs){if(j.kind==='snowman')renderSnowman(j);else drawTractor(j);}
+  for(let i=powder.length-1;i>=0;i--){const p=powder[i];p.age+=dt;if(p.age>.7){powder.splice(i,1);continue;}p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=95*dt;ctx.globalAlpha=1-p.age/.7;ctx.fillStyle=isLight()?'#609fce':'#fff';ctx.beginPath();ctx.arc(p.x,p.y,2,0,Math.PI*2);ctx.fill();}
   ctx.globalAlpha=1;frame=reducedMotion&&!jobs.length?0:requestAnimationFrame(run);
  }
  resize();scan();window.addEventListener('resize',resize,{passive:true});document.addEventListener('keydown',key);
  if(!reducedMotion)frame=requestAnimationFrame(run);else{staticTimer=setInterval(()=>{if(document.hidden)return;scan();if(!jobs.length)ctx.clearRect(0,0,w,h);for(const s of visible){for(let i=0;i<32;i++)s.bins[i]=Math.min(10,s.bins[i]+.3);if(!jobs.length)drawCap(s);}},1800);}
- return {bindTractor,choose,cancel:closePlacement,stop(){stopped=true;cancelAnimationFrame(frame);clearInterval(staticTimer);window.removeEventListener('resize',resize);document.removeEventListener('keydown',key);closePlacement();cv.remove();surfaces.clear();}};
+ return {bindTractor,bindSnowman,setSpeed,clearSnowmen,choose,cancel:closePlacement,stop(){stopped=true;cancelAnimationFrame(frame);clearInterval(staticTimer);window.removeEventListener('resize',resize);document.removeEventListener('keydown',key);closePlacement();cv.remove();surfaces.clear();}};
 }
 let physics=null;
 function setExpanded(v){expanded=v;if(panel){panel.querySelector('.nxw-content').hidden=!v;panel.querySelector('.nxw-header').setAttribute('aria-expanded',String(v));}}
@@ -224,13 +247,14 @@ function enable(){
  const content=make('div','nxw-content',panel);content.hidden=true;
  const top=make('div','nxw-top',content);make('strong','',top,'Запас снега');make('span','nxw-count',top,'0 / 100');
  const pile=btn(content,'Собрать снег','nxw-pile');const yard=make('div','nxw-figures',content);yard.setAttribute('aria-label','Ваши снеговики');
- make('p','nxw-tip',content,'Перетащите трактор в любое место. Поверните ковш движением пальца влево или вправо. Без опоры трактор падает на нижние плитки.');
+ make('p','nxw-tip',content,'Перетащите трактор или слепленного снеговика на сайт. Оба падают без опоры. Ковш поворачивается движением пальца.');
  const tools=make('div','nxw-tools',content);const tractor=btn(tools,'Трактор','nxw-tractor');physics?.bindTractor?.(tractor);const cancel=btn(tools,'Отмена','nxw-small');cancel.addEventListener('click',()=>physics?.cancel());
+ let tractorSpeed=1;const speedRow=make('div','nxw-speed',content);speedRow.setAttribute('aria-label','Скорость трактора');const slower=btn(speedRow,'−','nxw-small'),speedText=make('span','nxw-speed-value',speedRow,'Скорость 1×'),faster=btn(speedRow,'+','nxw-small');slower.setAttribute('aria-label','Медленнее');faster.setAttribute('aria-label','Быстрее');function changeSpeed(delta){tractorSpeed=physics?.setSpeed?.(tractorSpeed+delta)??1;speedText.textContent='Скорость '+Number(tractorSpeed.toFixed(2))+'×';slower.disabled=tractorSpeed<=.5;faster.disabled=tractorSpeed>=2;}slower.addEventListener('click',()=>changeSpeed(-.25));faster.addEventListener('click',()=>changeSpeed(.25));
  const build=btn(content,'Слепить снеговика · 20','nxw-build');
  const actions=make('div','nxw-actions',content);const clear=btn(actions,'Очистить двор','nxw-small'),stop=btn(actions,'Выключить','nxw-small');
  header.addEventListener('click',()=>setExpanded(!expanded));pile.addEventListener('click',()=>collect(4));
- build.addEventListener('click',()=>{if(snow<20||snowmen>=3)return;snow-=20;snowmen++;make('span','nxw-snowman',yard).innerHTML=snowman;update();});
- clear.addEventListener('click',()=>{snowmen=0;yard.replaceChildren();update();});stop.addEventListener('click',disable);
+ build.addEventListener('click',()=>{if(snow<20||snowmen>=3)return;snow-=20;snowmen++;const fig=btn(yard,'Снеговик','nxw-snowman');physics?.bindSnowman?.(fig,()=>fig.remove());update();});
+ clear.addEventListener('click',()=>{physics?.cancel();physics?.clearSnowmen?.();snowmen=0;yard.replaceChildren();update();});stop.addEventListener('click',disable);
  interval=setInterval(()=>{const now=Date.now();if(document.hidden){last=now;return;}const gain=Math.min(5,Math.floor((now-last)/1800));if(gain>0){last+=gain*1800;collect(gain);}},650);
  if(launcher)launcher.textContent='Выключить зимний режим';update();return true;
 }
