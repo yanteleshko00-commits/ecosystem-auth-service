@@ -907,7 +907,7 @@ router.get('/v1/console/workspace/:id',consoleOwner,async(req,res)=>{
 router.post('/v1/console/workspace/:id',consoleOwner,async(req,res)=>{
  if(!workspaceIdSchema.safeParse(req.params.id).success)return res.status(400).json({error:'invalid_id'});
  const parsed = z.object({
-   kind:z.enum(['message','note','credits','unlimited','project']),
+   kind:z.enum(['message','note','credits','debit','announcement','unlimited','project']),
    title:z.string().trim().min(1).max(180),
    body:z.string().trim().max(2000).default(''),
    credits:z.union([z.number().int().positive().safe(), z.string().regex(/^[1-9]\d{0,99}$/)]).optional(),
@@ -919,26 +919,30 @@ router.post('/v1/console/workspace/:id',consoleOwner,async(req,res)=>{
  }).safeParse(req.body);
  if(!parsed.success)return res.status(400).json({error:'invalid_request'});
  const d=parsed.data,id=req.params.id;
- if ((d.kind === 'credits' && d.credits === undefined) ||
+ if ((['credits','debit'].includes(d.kind) && d.credits === undefined) ||
+     (d.kind === 'debit' && (!d.requestId || !d.body.trim() || d.body.length>300)) ||
+     (d.kind === 'announcement' && (!d.body.trim() || d.body.length>200)) ||
      (d.kind === 'unlimited' && d.enabled === undefined) ||
      (d.kind === 'project' && (!d.projectJob || !d.projectCap || !projectOrigins.has(d.projectOrigin)))) {
    return res.status(400).json({error:'invalid_request'});
  }
 
- const grant = d.kind === 'credits';
+ const grant = d.kind === 'credits', debit=d.kind==='debit', adjustment=grant||debit, announcement=d.kind==='announcement';
  const unlimited = d.kind === 'unlimited';
  const project = d.kind === 'project';
- const note = grant ? 'Начислено дополнительных генераций: ' + d.credits
+ const note = debit ? 'Списано бонусных генераций: '+d.credits+' · Причина: '+d.body : grant ? 'Начислено дополнительных генераций: ' + d.credits
    : unlimited ? (d.enabled ? 'Безлимит генераций включён.' : 'Безлимит генераций отключён.') : d.body;
  const outcome = await transaction(async db => {
-   const user = await db.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [id]);
+   const user = await db.query('SELECT id,bonus_generations FROM users WHERE id=$1 FOR UPDATE', [id]);
    if (!user.rowCount) return {missing:true};
+   if(debit){const {rows:[prior]}=await db.query('SELECT '+supportSelect+' FROM support_items WHERE id=$1',[d.requestId]);if(prior){const same=await db.query("SELECT id FROM support_items WHERE id=$1 AND user_id=$2 AND kind='credits' AND body=$3",[d.requestId,id,note]);return same.rowCount?{item:prior,replayed:true}:{collision:true};}if(BigInt(user.rows[0].bonus_generations)<BigInt(d.credits))return {insufficient:true};}
+   if(announcement){const recent=await db.query("SELECT id FROM support_items WHERE user_id=$1 AND kind='message' AND title='Объявление NEXORA' AND created_at>NOW()-INTERVAL '1 minute'",[id]);if(recent.rowCount)return {limited:true};}
    const {rows:[item]} = await db.query(
      `INSERT INTO support_items(id,user_id,kind,title,body,project_job,project_cap,project_origin)
       VALUES(COALESCE($8::uuid,gen_random_uuid()),$1,$2,$3,$4,$5,$6,$7)
       ON CONFLICT (id) DO NOTHING RETURNING ` + supportSelect,
-     [id, unlimited ? 'credits' : d.kind, d.title, note,
-      project ? d.projectJob : null, project ? d.projectCap : null, project ? d.projectOrigin : null, grant ? d.requestId ?? null : null]
+     [id, unlimited||debit ? 'credits' : announcement?'message':d.kind, announcement?'Объявление NEXORA':d.title, note,
+      project ? d.projectJob : null, project ? d.projectCap : null, project ? d.projectOrigin : null, adjustment ? d.requestId ?? null : null]
    );
    if (!item) {
      const {rows:[previous]} = await db.query(
@@ -950,6 +954,7 @@ router.post('/v1/console/workspace/:id',consoleOwner,async(req,res)=>{
    if (grant) {
      await db.query('UPDATE users SET bonus_generations=bonus_generations+$2::numeric,updated_at=now() WHERE id=$1', [id,String(d.credits)]);
    }
+   if(debit){await db.query('UPDATE users SET bonus_generations=bonus_generations-$2::numeric,updated_at=now() WHERE id=$1',[id,String(d.credits)]);}
    if (unlimited) {
      await db.query('UPDATE users SET unlimited_generations=$2,updated_at=now() WHERE id=$1', [id,d.enabled]);
    }
@@ -957,8 +962,10 @@ router.post('/v1/console/workspace/:id',consoleOwner,async(req,res)=>{
  });
  if (outcome.missing) return res.status(404).json({error:'user_not_found'});
  if (outcome.collision) return res.status(409).json({error:'grant_conflict'});
- const balance=grant?await pool.query('SELECT paid_credits,bonus_generations,free_requests_used,unlimited_generations,subscribed_until FROM users WHERE id=$1',[id]):null;
- res.status(outcome.replayed ? 200 : 201).json({item:outcome.item,...(grant&&balance.rows[0]?{grantConfirmed:true,replayed:Boolean(outcome.replayed),usage:accountUsage(balance.rows[0])}:{})});
+ if(outcome.insufficient)return res.status(409).json({error:'insufficient_bonus_credits'});
+ if(outcome.limited)return res.status(429).json({error:'announcement_rate_limited'});
+ const balance=adjustment?await pool.query('SELECT paid_credits,bonus_generations,free_requests_used,unlimited_generations,subscribed_until FROM users WHERE id=$1',[id]):null;
+ res.status(outcome.replayed ? 200 : 201).json({item:outcome.item,...(adjustment&&balance.rows[0]?{grantConfirmed:grant,debitConfirmed:debit,replayed:Boolean(outcome.replayed),usage:accountUsage(balance.rows[0]),bonusCreditsRemaining:String(balance.rows[0].bonus_generations)}:{})});
 });
 router.get('/v1/me/workspace/:id/project',requireUser,async(req,res)=>{
  res.set('Cache-Control','no-store');if(!workspaceIdSchema.safeParse(req.params.id).success)return res.status(404).json({error:'not_found'});
