@@ -66,6 +66,20 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    assert.equal((await call('/v1/auth/resend-verification',{email:freshEmail})).status,401);
    assert.equal((await call('/v1/auth/forgot-password',{email:freshEmail})).status,200);
    assert.equal((await pool.query('SELECT COUNT(*)::int AS total FROM email_tokens WHERE user_id=$1',[unverifiedId])).rows[0].total,0);
+   // A bundle is atomic and tied to the same user and completed job ID.
+   await pool.query("UPDATE users SET free_requests_used=0,bonus_generations=2,paid_credits=3 WHERE id=$1",[unverifiedId]);
+   const bundle={userId:unverifiedId,sessionId:liveSession,jobId:crypto.randomUUID()};
+   const denied=await call('/v1/internal/project/unlock',bundle,svc);
+   assert.equal(denied.status,200);assert.equal(denied.data.unlocked,false);assert.equal(denied.data.missing,1);
+   const getBundleBalance=async()=> (await pool.query("SELECT free_requests_used,bonus_generations::text,paid_credits FROM users WHERE id=$1",[unverifiedId])).rows[0];
+   assert.deepEqual(await getBundleBalance(),{free_requests_used:0,bonus_generations:'2',paid_credits:3});
+   await pool.query("UPDATE users SET paid_credits=4 WHERE id=$1",[unverifiedId]);
+   const both=await Promise.all([call('/v1/internal/project/unlock',bundle,svc),call('/v1/internal/project/unlock',bundle,svc)]);
+   assert.ok(both.every(x=>x.status===200&&x.data.unlocked&&x.data.cost===9));assert.equal(both.filter(x=>x.data.replayed).length,1);
+   assert.deepEqual(await getBundleBalance(),{free_requests_used:3,bonus_generations:'0',paid_credits:0});
+   assert.equal((await pool.query("SELECT COUNT(*)::int AS n FROM usage_events WHERE user_id=$1 AND idempotency_key LIKE $2",[unverifiedId,'project-bundle:'+bundle.jobId+':%'])).rows[0].n,9);
+   assert.equal((await call('/v1/internal/project/unlock',{...bundle,sessionId:crypto.randomUUID()},svc)).status,401);
+   await pool.query("UPDATE users SET free_requests_used=0 WHERE id=$1",[unverifiedId]);
    await pool.query('UPDATE users SET banned=true WHERE id=$1',[unverifiedId]);
    assert.equal((await call('/v1/auth/login',{email:freshEmail,password})).status,403);
    assert.equal((await call('/v1/internal/session/validate',{userId:unverifiedId,sessionId:liveSession},svc)).status,401);
