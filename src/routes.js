@@ -146,6 +146,25 @@ router.post('/v1/internal/telegram-login/confirm',requireService,async(req,res)=
  if(!result.rowCount)return res.status(400).json({error:'invalid_challenge'});
  return res.json({code});
 });
+// A verified private Telegram webhook may obtain a short-lived internal session
+// for an already registered user. No account is created and no browser token is issued.
+router.post('/v1/internal/telegram/session',requireService,async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(req.service?.clientId!=='nexora')return res.status(403).json({error:'forbidden'});
+ const parsed=z.object({telegramId:z.number().int().positive().max(Number.MAX_SAFE_INTEGER)}).safeParse(req.body);
+ if(!parsed.success)return res.status(400).json({error:'invalid_telegram_id'});
+ const telegramId=String(parsed.data.telegramId);
+ if(!await takePersistentRate(pool,'telegram-bot-session',telegramId,30,3600))return res.status(429).json({error:'rate_limited'});
+ const result=await transaction(async db=>{
+  const u=(await db.query('SELECT id,name,email,free_requests_used,paid_credits,bonus_generations,unlimited_generations,subscribed_until,banned FROM users WHERE telegram_user_id=$1 FOR UPDATE',[telegramId])).rows[0];
+  if(!u||u.banned)return null;
+  const token=randomToken(48);
+  const s=(await db.query("INSERT INTO sessions(user_id,token_hash,expires_at) VALUES($1,$2,NOW()+INTERVAL '45 minutes') RETURNING id",[u.id,sha256(token)])).rows[0];
+  return {user:{id:u.id,name:u.name,email:u.email},sessionId:s.id,usage:accountUsage(u),subscription:subscriptionStatus(u.subscribed_until)};
+ });
+ if(!result)return res.status(401).json({error:'telegram_account_not_linked'});
+ return res.json(result);
+});
 router.post('/v1/auth/telegram/finish',requireSameOrigin,async(req,res)=>{
  res.set('Cache-Control','no-store');
  const browser=req.cookies?.[telegramCookie],code=req.body?.code;
