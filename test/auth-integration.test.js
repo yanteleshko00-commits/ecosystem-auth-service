@@ -13,7 +13,7 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
  const {pool}=await import('../src/db.js');
  const hash=s=>crypto.createHmac('sha256',pepper).update(s).digest('hex');
  const email='integration-'+crypto.randomUUID()+'@example.test';
- let uid,unverifiedId,friendId,secondFriendId,child;
+ let uid,unverifiedId,friendId,secondFriendId,child,nativeBotId;
  const challengeHashes=[];
  const call=async(path,body,headers={})=>{
    const r=await fetch(base+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
@@ -113,6 +113,16 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    friendId=await telegramLogin(friendTelegramId,'Referral CI',qs.data.code,true,true);
    assert.equal(await telegramLogin(friendTelegramId,'Referral CI'),friendId);
 
+   const nativeTelegramId=crypto.randomInt(1000000000,2000000000);
+   const nativeReg={telegramId:nativeTelegramId,name:'Telegram native CI'};
+   assert.equal((await call('/v1/internal/telegram/register',nativeReg)).status,401);
+   const registered=await call('/v1/internal/telegram/register',nativeReg,svc);
+   assert.equal(registered.status,200);assert.equal(registered.data.created,true);
+   const repeated=await call('/v1/internal/telegram/register',nativeReg,svc);
+   assert.equal(repeated.status,200);assert.equal(repeated.data.created,false);
+   const nativeSession=await call('/v1/internal/telegram/session',{telegramId:nativeTelegramId,updateId:crypto.randomInt(1,1000000000)},svc);
+   assert.equal(nativeSession.status,200);nativeBotId=nativeSession.data.user.id;
+   assert.equal(await telegramLogin(nativeTelegramId,'Telegram native CI'),nativeBotId);
    const botSessionPath='/v1/internal/telegram/session';
    const updateId=crypto.randomInt(1000000000,2000000000);
    const botRequest={telegramId:friendTelegramId,updateId};
@@ -218,6 +228,7 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    if(child){child.kill('SIGTERM');}
    for(const challengeHash of challengeHashes)await pool.query('DELETE FROM telegram_login_challenges WHERE challenge_hash=$1',[challengeHash]);
    if(secondFriendId)await pool.query('DELETE FROM users WHERE id=$1',[secondFriendId]);
+   if(nativeBotId)await pool.query('DELETE FROM users WHERE id=$1',[nativeBotId]);
    if(friendId)await pool.query('DELETE FROM users WHERE id=$1',[friendId]);
    if(unverifiedId)await pool.query('DELETE FROM users WHERE id=$1',[unverifiedId]);
    if(uid)await pool.query('DELETE FROM users WHERE id=$1',[uid]);

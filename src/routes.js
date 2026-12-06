@@ -148,6 +148,26 @@ router.post('/v1/internal/telegram-login/confirm',requireService,async(req,res)=
 });
 // A verified private Telegram webhook may obtain a short-lived internal session
 // for an already registered user. No account is created and no browser token is issued.
+// Explicit in-bot sign-up, only after the trusted webhook verifies channel membership.
+router.post('/v1/internal/telegram/register',requireService,async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(req.service?.clientId!=='nexora')return res.status(403).json({error:'forbidden'});
+ const p=z.object({telegramId:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),name:z.string().max(120)}).safeParse(req.body);
+ if(!p.success)return res.status(400).json({error:'invalid_telegram_id'});
+ const id=String(p.data.telegramId),display=p.data.name.replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,60)||'Пользователь Telegram';
+ if(!await takePersistentRate(pool,'telegram-bot-registration',id,5,3600))return res.status(429).json({error:'rate_limited'});
+ const r=await transaction(async db=>{
+  await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['telegram:'+id]);
+  const existing=(await db.query('SELECT id,banned FROM users WHERE telegram_user_id=$1',[id])).rows[0];
+  if(existing)return {blocked:existing.banned,created:false};
+  const email='tg-'+randomToken(18).toLowerCase()+'@telegram.nexora.invalid';
+  const password=await hashPassword(randomToken(32));
+  await db.query('INSERT INTO users(name,email,password_hash,telegram_user_id) VALUES($1,$2,$3,$4)',[display,email,password,id]);
+  return {created:true};
+ });
+ if(r.blocked)return res.status(403).json({error:'account_blocked'});
+ return res.json({ok:true,created:r.created});
+});
 router.post('/v1/internal/telegram/session',requireService,async(req,res)=>{
  res.set('Cache-Control','no-store');
  if(req.service?.clientId!=='nexora')return res.status(403).json({error:'forbidden'});
