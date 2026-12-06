@@ -20,7 +20,6 @@ import {grantQuest,recordReferral,rewardReferral,questStatus} from './quests.js'
 export const router = express.Router();
 const codeTtlMinutes = 15;
 const sessionTtlSeconds = config.SESSION_TTL_DAYS * 86400;
-const registerSchema = z.object({ name: z.string().trim().min(1).max(60), email: z.string().email().max(254), password: z.string().min(8).max(128), referralCode:z.string().uuid().optional() });
 const loginSchema = z.object({ email: z.string().email().max(254), password: z.string().min(6).max(128) });
 const emailSchema = z.object({ email: z.string().email().max(254) });
 const codeSchema = z.object({ email: z.string().email().max(254), code: z.string().regex(/^\d{6}$/) });
@@ -105,10 +104,10 @@ function requireSameOrigin(req, res, next) {
 
 const telegramChallengePattern=/^[A-Za-z0-9_-]{32}$/;
 const telegramBrowserPattern=/^[A-Za-z0-9_-]{43}$/;
-const telegramProofPattern=/^\d{8}$/;
+const telegramProofPattern=/^\d{6}$/;
 const telegramCookie='nexora_tg_login';
 const telegramCookieOptions={httpOnly:true,secure:config.cookieSecure,sameSite:'lax',path:'/v1/auth/telegram'};
-const telegramUnavailable={error:'telegram_unavailable',message:'Вход через Telegram временно недоступен. Попробуйте позже или войдите по почте.'};
+const telegramUnavailable={error:'telegram_unavailable',message:'Вход через Telegram временно недоступен. Попробуйте позже.'};
 router.post('/v1/auth/telegram/start',requireSameOrigin,async(req,res)=>{
  res.set('Cache-Control','no-store');
  if(!await takePersistentRate(pool,'telegram-start',req.clientAddress,12,900))return res.status(429).json({error:'auth_rate_limited',message:'Слишком много попыток. Попробуйте позже.'});
@@ -140,7 +139,7 @@ router.post('/v1/internal/telegram-login/confirm',requireService,async(req,res)=
  const {challenge,telegramId,name}=req.body||{};
  if(typeof challenge!=='string'||!telegramChallengePattern.test(challenge)||!Number.isSafeInteger(telegramId)||telegramId<=0)return res.status(400).json({error:'invalid_challenge'});
  const display=String(typeof name==='string'?name:'').replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,60)||'Пользователь Telegram';
- const code=String(crypto.randomInt(10000000,100000000));
+ const code=String(crypto.randomInt(100000,1000000));
  const result=await pool.query("UPDATE telegram_login_challenges SET telegram_user_id=$2,display_name=$3,proof_hash=$4 WHERE challenge_hash=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5 AND (telegram_user_id IS NULL OR telegram_user_id=$2) RETURNING challenge_hash",[sha256(challenge),String(telegramId),display,sha256(code)]);
  if(!result.rowCount)return res.status(400).json({error:'invalid_challenge'});
  return res.json({code});
@@ -148,7 +147,7 @@ router.post('/v1/internal/telegram-login/confirm',requireService,async(req,res)=
 router.post('/v1/auth/telegram/finish',requireSameOrigin,async(req,res)=>{
  res.set('Cache-Control','no-store');
  const browser=req.cookies?.[telegramCookie],code=req.body?.code;
- if(typeof browser!=='string'||!telegramBrowserPattern.test(browser)||typeof code!=='string'||!telegramProofPattern.test(code))return res.status(400).json({error:'invalid_telegram_code',message:'Введите восьмизначный код из бота.'});
+ if(typeof browser!=='string'||!telegramBrowserPattern.test(browser)||typeof code!=='string'||!telegramProofPattern.test(code))return res.status(400).json({error:'invalid_telegram_code',message:'Введите шестизначный код из бота.'});
  const result=await transaction(async db=>{
   const q=await db.query("SELECT * FROM telegram_login_challenges WHERE browser_hash=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5 FOR UPDATE",[sha256(browser)]);
   const c=q.rows[0];
@@ -180,60 +179,8 @@ router.post('/v1/auth/telegram/finish',requireSameOrigin,async(req,res)=>{
  return res.json({ok:true});
 });
 
-router.post('/v1/auth/register', requireSameOrigin, async (req, res) => {
-  const parsed = registerSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'invalid_registration_data' });
-  const email = normalizeEmail(parsed.data.email);
-  if(email.endsWith('@telegram.nexora.invalid'))return res.status(400).json({error:'invalid_registration_data'});
-  if(!await takePersistentRate(pool,'registration-ip',req.clientAddress,6,86400))return res.status(429).json({error:'registration_rate_limited',message:'Лимит регистраций с этого адреса. Повторите завтра.'});
-  const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
-  if (existing.rowCount) {
-    return res.status(201).json({ ok: true, message: 'Если регистрация доступна, войдите с указанным паролем.' });
-  }
-
-  // A long-lived, HttpOnly device cookie groups registrations from this browser.
-  const rawDevice=req.cookies?.ecosystem_device;
-  const validDevice=typeof rawDevice==='string'&&/^[A-Za-z0-9_-]{32,128}$/.test(rawDevice);
-  const deviceToken = validDevice ? rawDevice : randomToken(32);
-  if (!validDevice) {
-    res.cookie('ecosystem_device', deviceToken, {
-      httpOnly: true,
-      secure: config.cookieSecure,
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 10 * 365 * 24 * 60 * 60 * 1000
-    });
-  }
-  const deviceHash = sha256(deviceToken);
-  const passwordHash = await hashPassword(parsed.data.password);
-  const created = await transaction(async db => {
-    // Serialize registrations for this device so simultaneous requests cannot exceed the cap.
-    await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [deviceHash]);
-    const count = await db.query(
-      'SELECT COUNT(*)::int AS total FROM device_accounts WHERE device_hash = $1',
-      [deviceHash]
-    );
-    if (count.rows[0].total >= 3) return { limitReached: true };
-    const inserted = await db.query(
-      'INSERT INTO users (name, email, password_hash) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id',
-      [parsed.data.name, email, passwordHash]
-    );
-    if(!inserted.rowCount)return {alreadyExists:true};
-    await db.query(
-      'INSERT INTO device_accounts (device_hash, user_id) VALUES ($1, $2)',
-      [deviceHash, inserted.rows[0].id]
-    );
-    await recordReferral(db,inserted.rows[0].id,parsed.data.referralCode,deviceHash);
-    return { userId: inserted.rows[0].id };
-  });
-  if(created.alreadyExists)return res.status(201).json({ok:true,message:'Если регистрация доступна, войдите с указанным паролем.'});
-  if (created.limitReached) {
-    return res.status(429).json({
-      error: 'device_account_limit',
-      message: 'На одном устройстве можно создать не более 3 аккаунтов NEXORA ID. Войдите в существующий аккаунт.'
-    });
-  }
-  return res.status(201).json({ ok: true, message: 'Если регистрация доступна, войдите с указанным паролем.' });
+router.post('/v1/auth/register', requireSameOrigin, (_req, res) => {
+  return res.status(403).json({error:'telegram_required',message:'Для создания аккаунта подтвердите вход через Telegram.'});
 });
 
 router.post('/v1/auth/send-login-code', requireSameOrigin, async (req, res) => {
