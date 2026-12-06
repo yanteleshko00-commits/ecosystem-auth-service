@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {loginQrMatrix} from './login-qr.js';
 import express from 'express';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -129,7 +130,8 @@ router.post('/v1/auth/telegram/start',requireSameOrigin,async(req,res)=>{
   await db.query("INSERT INTO telegram_login_challenges(challenge_hash,browser_hash,device_hash,referral_code,expires_at) VALUES($1,$2,$3,$4,NOW()+INTERVAL '10 minutes')",[sha256(challenge),sha256(browser),sha256(device),referral.success?referral.data??null:null]);
  });
  res.cookie(telegramCookie,browser,{...telegramCookieOptions,maxAge:600000});
- return res.json({botUrl:'https://t.me/'+username+'?start=nxlogin_'+challenge,expiresIn:600});
+ const botUrl='https://t.me/'+username+'?start=nxlogin_'+challenge;
+ return res.json({botUrl,qr:loginQrMatrix(botUrl),expiresIn:600});
 });
 // Only the authenticated NEXORA bot backend may assert a verified Telegram identity.
 // Browser and Telegram use distinct secrets: possession of the deep link cannot create a session.
