@@ -26,7 +26,7 @@ const EnvSchema = z.object({
   SMTP_USER: z.string().trim().default(''),
   SMTP_PASSWORD: z.string().default(''),
   SMTP_FROM_EMAIL: z.string().email().or(z.literal('')).default(''),
-  SMTP_FROM_NAME: z.string().trim().min(1).max(78).default('NEXALVI ID'),
+  SMTP_FROM_NAME: z.string().trim().min(1).max(78).default('NEXORA ID'),
   SMTP_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(15000),
   OAUTH_CLIENTS_JSON: z.string().default('[]'),
   NEXORA_CLIENT_SECRET: z.string().default(''),

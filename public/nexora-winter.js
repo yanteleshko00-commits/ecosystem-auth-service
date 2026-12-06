@@ -11,9 +11,9 @@ const allowed=()=>paidAccess;
 const reduce=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 const palette=['#ffd184','#ff9e92','#a6e5bb','#b6ddff','#f9efcc'];
 const page=location.pathname+' '+document.title;
-const profiles=[[/math|задач|математ/i,'Снежная математика','#93baff'],[/image|картин|изображ/i,'Зимняя мастерская','#e9a6da'],[/text|текст/i,'Зимние истории','#f1c884'],[/project|проект/i,'Снежная лаборатория','#99d4b8'],[/chat|чат/i,'Зимний чат','#a6c5ff'],[/login|workspace|аккаунт|авторизац/i,'Зимний NEXALVI ID','#b6d6f1'],[/billing|генерации/i,'Праздничные покупки','#f3d48f']];
-const lobbyPage=Boolean(document.getElementById('nx-secret-protocol'))||/^(?:\/|\/index\.html)$/.test(location.pathname)&&/(?:NEXORA|NEXALVI) — проекты/.test(document.title);
-const profile=lobbyPage?[null,'Снежный двор NEXALVI','#b9e7d0']:profiles.find(p=>p[0].test(page))||[null,'Снежный двор NEXALVI','#b9e7d0'];
+const profiles=[[/math|задач|математ/i,'Снежная математика','#93baff'],[/image|картин|изображ/i,'Зимняя мастерская','#e9a6da'],[/text|текст/i,'Зимние истории','#f1c884'],[/project|проект/i,'Снежная лаборатория','#99d4b8'],[/chat|чат/i,'Зимний чат','#a6c5ff'],[/login|workspace|аккаунт|авторизац/i,'Зимний NEXORA ID','#b6d6f1'],[/billing|генерации/i,'Праздничные покупки','#f3d48f']];
+const lobbyPage=Boolean(document.getElementById('nx-secret-protocol'))||/^(?:\/|\/index\.html)$/.test(location.pathname)&&/(?:NEXORA|NEXORA) — проекты/.test(document.title);
+const profile=lobbyPage?[null,'Снежный двор NEXORA','#b9e7d0']:profiles.find(p=>p[0].test(page))||[null,'Снежный двор NEXORA','#b9e7d0'];
 const css=`
 #nxw-layer{position:fixed;inset:0;pointer-events:none;overflow:hidden;isolation:isolate;z-index:2147479000;background:transparent!important}
 #nxw-layer *{pointer-events:none;box-sizing:border-box}
@@ -554,7 +554,7 @@ function init(){
  const dock=make('div','nxw-launcher',document.body);
  launcher=btn(dock,'❄','nxw-launch');launcher.setAttribute('aria-label','Открыть зимнее меню');launcher.setAttribute('aria-expanded','false');
  const form=make('form','nxw-code',dock);form.hidden=true;
- const label=make('p','',form,'Войдите в NEXALVI, оплатите доступ или примените промокод в лобби.');
+ const label=make('p','',form,'Войдите в NEXORA, оплатите доступ или примените промокод в лобби.');
  const buyLink=make('a','nxw-small',form,'Купить ранний доступ · 149 ₽');buyLink.href='https://nexora-lobby.onrender.com/#nx-secret-protocol';const apply=btn(form,'Перейти в лобби','nxw-small');apply.type='submit';const message=make('p','',form);message.setAttribute('role','status');
  launcher.addEventListener('click',async e=>{if(!e.isTrusted)return;await refreshAccess();if(layer){setExpanded(!expanded);return;}form.hidden=!form.hidden;launcher.setAttribute('aria-expanded',String(!form.hidden));if(!form.hidden&&allowed()){form.hidden=true;enable();setExpanded(true);}});
  form.addEventListener('submit',e=>{e.preventDefault();location.assign('https://nexora-lobby.onrender.com/#nx-secret-protocol');});

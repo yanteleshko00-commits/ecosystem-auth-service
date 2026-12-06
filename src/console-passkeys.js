@@ -36,8 +36,8 @@ export async function consolePasskeys(req, res) {
     const existing = await pool.query('SELECT credential_id FROM console_passkeys');
     if (existing.rowCount >= maxCredentials) return res.status(409).json({error: 'passkey_limit'});
     const options = await generateRegistrationOptions({
-      rpName: 'NEXALVI', rpID: rp.hostname, userID: ownerHandle,
-      userName: 'developer', userDisplayName: 'Администратор NEXALVI',
+      rpName: 'NEXORA', rpID: rp.hostname, userID: ownerHandle,
+      userName: 'developer', userDisplayName: 'Администратор NEXORA',
       attestationType: 'none', timeout: 60000,
       excludeCredentials: existing.rows.map(row => ({id: row.credential_id})),
       authenticatorSelection: {

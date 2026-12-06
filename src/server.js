@@ -54,7 +54,7 @@ app.use('/v1/auth', async (req,res,next)=>{
 });
 const cleanup=setInterval(()=>pool.query("DELETE FROM security_rate_limits WHERE expires_at < NOW()").catch(e=>console.error('rate cleanup:',e.code)),3600000);
 cleanup.unref();
-app.use((req,res,next)=>{if(!serveBrand(req,res,req.path,'NEXALVI ID'))next();});
+app.use((req,res,next)=>{if(!serveBrand(req,res,req.path,'NEXORA ID'))next();});
 // Public shell only: workspace and authentication API are not cached.
 app.use(async(req,res,next)=>{
  if(!['GET','HEAD'].includes(req.method))return next();
