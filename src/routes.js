@@ -119,7 +119,7 @@ router.post('/v1/auth/telegram/start',requireSameOrigin,async(req,res)=>{
   const data=await response.json();username=data.username;
   if(typeof username!=='string'||!/^[A-Za-z0-9_]{5,32}$/.test(username))throw Error('invalid bot');
  }catch{return res.status(503).json(telegramUnavailable);}
- const referral=z.string().uuid().optional().safeParse(req.body?.referralCode);
+ const referral=z.string().uuid().optional().safeParse(req.body?.referralCode),qrLogin=req.body?.mode==='qr';
  const rawDevice=req.cookies?.ecosystem_device,validDevice=typeof rawDevice==='string'&&/^[A-Za-z0-9_-]{32,128}$/.test(rawDevice);
  const device=validDevice?rawDevice:randomToken(32),browser=randomToken(32),challenge=randomToken(24);
  if(!validDevice)res.cookie('ecosystem_device',device,{httpOnly:true,secure:config.cookieSecure,sameSite:'lax',path:'/',maxAge:10*365*24*60*60*1000});
@@ -127,7 +127,7 @@ router.post('/v1/auth/telegram/start',requireSameOrigin,async(req,res)=>{
  await transaction(async db=>{
   await db.query("DELETE FROM telegram_login_challenges WHERE expires_at < NOW() - INTERVAL '1 hour'");
   if(typeof prior==='string'&&telegramBrowserPattern.test(prior))await db.query('DELETE FROM telegram_login_challenges WHERE browser_hash=$1',[sha256(prior)]);
-  await db.query("INSERT INTO telegram_login_challenges(challenge_hash,browser_hash,device_hash,referral_code,expires_at) VALUES($1,$2,$3,$4,NOW()+INTERVAL '10 minutes')",[sha256(challenge),sha256(browser),sha256(device),referral.success?referral.data??null:null]);
+  await db.query("INSERT INTO telegram_login_challenges(challenge_hash,browser_hash,device_hash,referral_code,expires_at,qr_login) VALUES($1,$2,$3,$4,NOW()+INTERVAL '10 minutes',$5)",[sha256(challenge),sha256(browser),sha256(device),referral.success?referral.data??null:null,qrLogin]);
  });
  res.cookie(telegramCookie,browser,{...telegramCookieOptions,maxAge:600000});
  const botUrl='https://t.me/'+username+'?start=nxlogin_'+challenge;
@@ -142,19 +142,21 @@ router.post('/v1/internal/telegram-login/confirm',requireService,async(req,res)=
  if(typeof challenge!=='string'||!telegramChallengePattern.test(challenge)||!Number.isSafeInteger(telegramId)||telegramId<=0)return res.status(400).json({error:'invalid_challenge'});
  const display=String(typeof name==='string'?name:'').replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,60)||'Пользователь Telegram';
  const code=String(crypto.randomInt(100000,1000000));
- const result=await pool.query("UPDATE telegram_login_challenges SET telegram_user_id=$2,display_name=$3,proof_hash=$4 WHERE challenge_hash=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5 AND (telegram_user_id IS NULL OR telegram_user_id=$2) RETURNING challenge_hash",[sha256(challenge),String(telegramId),display,sha256(code)]);
+ const result=await pool.query("UPDATE telegram_login_challenges SET telegram_user_id=$2,display_name=$3,proof_hash=$4 WHERE challenge_hash=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5 AND (telegram_user_id IS NULL OR telegram_user_id=$2) RETURNING qr_login",[sha256(challenge),String(telegramId),display,sha256(code)]);
  if(!result.rowCount)return res.status(400).json({error:'invalid_challenge'});
- return res.json({code});
+ return res.json({code,automatic:result.rows[0].qr_login===true});
 });
 router.post('/v1/auth/telegram/finish',requireSameOrigin,async(req,res)=>{
  res.set('Cache-Control','no-store');
- const browser=req.cookies?.[telegramCookie],code=req.body?.code;
- if(typeof browser!=='string'||!telegramBrowserPattern.test(browser)||typeof code!=='string'||!telegramProofPattern.test(code))return res.status(400).json({error:'invalid_telegram_code',message:'Введите шестизначный код из бота.'});
+ const browser=req.cookies?.[telegramCookie],code=req.body?.code,automatic=req.body?.automatic===true;
+ if(typeof browser!=='string'||!telegramBrowserPattern.test(browser)||(!automatic&&(typeof code!=='string'||!telegramProofPattern.test(code))))return res.status(400).json({error:'invalid_telegram_code',message:'Введите шестизначный код из бота.'});
  const result=await transaction(async db=>{
   const q=await db.query("SELECT * FROM telegram_login_challenges WHERE browser_hash=$1 AND used_at IS NULL AND expires_at>NOW() AND attempts<5 FOR UPDATE",[sha256(browser)]);
   const c=q.rows[0];
-  if(!c||!c.proof_hash||!c.telegram_user_id)return {error:'invalid_telegram_code'};
-  if(!timingSafeEqualText(c.proof_hash,sha256(code))){await db.query('UPDATE telegram_login_challenges SET attempts=attempts+1 WHERE challenge_hash=$1',[c.challenge_hash]);return {error:'invalid_telegram_code'};}
+  if(!c)return {error:automatic?'qr_expired':'invalid_telegram_code'};
+  if(automatic&&!c.qr_login)return {error:'invalid_telegram_code'};
+  if(!c.proof_hash||!c.telegram_user_id)return automatic?{pending:true}:{error:'invalid_telegram_code'};
+  if(!automatic&&!timingSafeEqualText(c.proof_hash,sha256(code))){await db.query('UPDATE telegram_login_challenges SET attempts=attempts+1 WHERE challenge_hash=$1',[c.challenge_hash]);return {error:'invalid_telegram_code'};}
   await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['telegram:'+c.telegram_user_id]);
   let u=(await db.query('SELECT id,banned FROM users WHERE telegram_user_id=$1',[c.telegram_user_id])).rows[0];
   if(!u){
@@ -176,7 +178,8 @@ router.post('/v1/auth/telegram/finish',requireSameOrigin,async(req,res)=>{
   await db.query('UPDATE telegram_login_challenges SET used_at=NOW() WHERE challenge_hash=$1',[c.challenge_hash]);
   return {token};
  });
- if(result.error){const messages={device_account_limit:'На одном устройстве можно создать не более 3 аккаунтов NEXORA.',account_blocked:'Аккаунт заблокирован.',invalid_telegram_code:'Код неверный или устарел. Получите новый код в боте.'};return res.status(result.error==='device_account_limit'?429:result.error==='account_blocked'?403:400).json({error:result.error,message:messages[result.error]});}
+ if(result.pending)return res.status(202).json({pending:true});
+ if(result.error){const messages={qr_expired:'QR-код устарел. Создайте новый.',device_account_limit:'На одном устройстве можно создать не более 3 аккаунтов NEXORA.',account_blocked:'Аккаунт заблокирован.',invalid_telegram_code:'Код неверный или устарел. Получите новый код в боте.'};return res.status(result.error==='device_account_limit'?429:result.error==='account_blocked'?403:400).json({error:result.error,message:messages[result.error]});}
  issueCookieSession(res,result.token);res.clearCookie(telegramCookie,telegramCookieOptions);
  return res.json({ok:true});
 });
