@@ -892,6 +892,17 @@ router.post('/v1/me/workspace',requireSameOrigin,requireUser,async(req,res)=>{
 });
 async function takePersistentRateForWorkspace(id){const q=await pool.query("SELECT count(*)::int AS n FROM support_items WHERE user_id=$1 AND kind='reply' AND created_at>now()-interval '1 hour'",[id]);return q.rows[0].n<20;}
 router.post('/v1/me/workspace/:id/read',requireSameOrigin,requireUser,async(req,res)=>{if(!workspaceIdSchema.safeParse(req.params.id).success)return res.status(404).json({error:'not_found'});await pool.query("UPDATE support_items SET read_at=coalesce(read_at,now()) WHERE id=$1 AND user_id=$2 AND kind<>'note'",[req.params.id,req.user.id]);res.json({ok:true});});
+// Private, service-authenticated notice lookup. Never accept a browser-supplied account identity.
+router.post('/v1/internal/account-announcement',requireService,async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ const parsed=z.object({userId:z.string().uuid(),sessionId:z.string().uuid()}).safeParse(req.body);
+ if(!parsed.success)return res.status(400).json({error:'invalid_session'});
+ const {userId,sessionId}=parsed.data;
+ const session=await pool.query('SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.expires_at>NOW() AND NOT u.banned',[sessionId,userId]);
+ if(!session.rowCount)return res.status(401).json({error:'invalid_session'});
+ const result=await pool.query("SELECT id,body,created_at FROM support_items WHERE user_id=$1 AND kind='message' AND title='Объявление NEXORA' AND created_at>NOW()-INTERVAL '10 minutes' ORDER BY created_at DESC LIMIT 1",[userId]);
+ return res.json({announcement:result.rows[0]||null});
+});
 router.get('/v1/console/workspace/:id',consoleOwner,async(req,res)=>{
  if(!workspaceIdSchema.safeParse(req.params.id).success)return res.status(400).json({error:'invalid_id'});
  const {rows:[account]} = await pool.query(`SELECT id,name,email,banned,paid_credits,bonus_generations,
