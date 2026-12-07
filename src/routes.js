@@ -579,6 +579,23 @@ router.post('/v1/internal/session/validate', requireService, async (req, res) =>
   res.json({ user: { id: u.id, name: u.name, email: u.email },
     usage: accountUsage(u), packages,subscription:subscriptionStatus(u.subscribed_until) });
 });
+// Account-only profile; successful project reservations are not individual cash payments.
+router.post('/v1/internal/profile',requireService,async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(req.service.clientId!=='nexora')return res.status(403).json({error:'forbidden'});
+ const parsed=z.object({userId:z.string().uuid(),sessionId:z.string().uuid()}).safeParse(req.body);
+ if(!parsed.success)return res.status(401).json({error:'invalid_session'});
+ const {userId,sessionId}=parsed.data;
+ const live=await pool.query(`SELECT u.id,u.name,u.email,u.created_at,u.free_requests_used,u.paid_credits,u.bonus_generations,u.unlimited_generations,u.subscribed_until,u.telegram_user_id IS NOT NULL AS telegram_linked FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id=$1 AND u.id=$2 AND s.expires_at>NOW() AND NOT u.banned`,[sessionId,userId]);
+ if(!live.rowCount)return res.status(401).json({error:'invalid_session'});
+ const u=live.rows[0];
+ const [projects,purchases,totals]=await Promise.all([
+  pool.query(`SELECT project_job_id AS "jobId",project_title AS title,created_at AS "createdAt",CASE WHEN used_bonus_generation THEN 'bonus' ELSE bucket END AS funding FROM usage_events WHERE user_id=$1 AND product='project' AND status='succeeded' AND project_job_id IS NOT NULL AND project_title IS NOT NULL ORDER BY created_at DESC LIMIT 100`,[userId]),
+  pool.query(`SELECT package_id AS product,amount_rub AS "amountRub",credits_granted AS credits,created_at AS "createdAt" FROM billing_events WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100`,[userId]),
+  pool.query(`SELECT COUNT(*) FILTER(WHERE bucket='paid' AND NOT used_bonus_generation)::int AS paid,COUNT(*) FILTER(WHERE bucket='paid' AND NOT used_bonus_generation AND project_job_id IS NULL)::int AS "legacyPaid",COUNT(*)::int AS total FROM usage_events WHERE user_id=$1 AND product='project' AND status='succeeded'`,[userId])
+ ]);
+ return res.json({user:{id:u.id,name:u.name,email:u.email,createdAt:u.created_at,telegramLinked:u.telegram_linked},usage:accountUsage(u),subscription:subscriptionStatus(u.subscribed_until),purchasedCreditsRemaining:String(u.paid_credits),bonusCreditsRemaining:String(u.bonus_generations),projects:projects.rows,purchases:purchases.rows,projectTotals:totals.rows[0]});
+});
 // A public invitation exposes the display name only, never email or account IDs.
 router.get('/v1/referrals/:code',async(req,res)=>{
  res.set('Cache-Control','no-store');
@@ -623,11 +640,13 @@ router.post('/v1/internal/session/revoke', requireService, async (req, res) => {
 });
 
 router.post('/v1/internal/usage/reserve', requireService, async (req, res) => {
-  const schema = z.object({ userId: z.string().uuid(), idempotencyKey: z.string().min(8).max(128), sessionId: z.string().uuid().optional(), product:z.enum(productNames).optional() });
+  const schema = z.object({ userId: z.string().uuid(), idempotencyKey: z.string().min(8).max(128), sessionId: z.string().uuid().optional(), product:z.enum(productNames).optional(),projectJob:z.string().uuid().optional(),projectTitle:z.string().trim().min(1).max(180).optional() });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'invalid_usage_reservation' });
   const { userId, idempotencyKey } = parsed.data;
   const product=req.service.clientId==='projects-ian'?'project':(parsed.data.product||'argosha');
+  const {projectJob,projectTitle}=parsed.data;
+  if((projectJob||projectTitle)&&(product!=='project'||!projectJob||!projectTitle||!parsed.data.sessionId))return res.status(400).json({error:'invalid_project_reference'});
   const reservation = await transaction(async db => {
     const account = await db.query(`SELECT free_requests_used, paid_credits, bonus_generations > 0 AS has_bonus,
       unlimited_generations, subscribed_until > NOW() AS subscribed FROM users WHERE id = $1 AND NOT banned FOR UPDATE`, [userId]);
@@ -659,9 +678,9 @@ router.post('/v1/internal/usage/reserve', requireService, async (req, res) => {
       return { insufficient: true };
     }
     const inserted = await db.query(
-      `INSERT INTO usage_events (user_id, service_id, idempotency_key, bucket, status, product, used_bonus_generation)
-       VALUES ($1, $2, $3, $4, 'reserved', $5, $6) RETURNING id, bucket, status`,
-      [userId, req.service.clientId, idempotencyKey, bucket, product, usedBonus]
+      `INSERT INTO usage_events (user_id, service_id, idempotency_key, bucket, status, product, used_bonus_generation, project_job_id, project_title)
+       VALUES ($1, $2, $3, $4, 'reserved', $5, $6, $7, $8) RETURNING id, bucket, status`,
+      [userId, req.service.clientId, idempotencyKey, bucket, product, usedBonus,projectJob||null,projectTitle||null]
     );
     return { ...inserted.rows[0], replayed: false };
   });
