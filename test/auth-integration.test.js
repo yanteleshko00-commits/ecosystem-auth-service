@@ -66,6 +66,17 @@ test('PostgreSQL: OTP lockout, OAuth, billing and account administration', {skip
    assert.equal((await call('/v1/auth/resend-verification',{email:freshEmail})).status,401);
    assert.equal((await call('/v1/auth/forgot-password',{email:freshEmail})).status,200);
    assert.equal((await pool.query('SELECT COUNT(*)::int AS total FROM email_tokens WHERE user_id=$1',[unverifiedId])).rows[0].total,0);
+   const historyJob=crypto.randomUUID();
+   await pool.query('UPDATE users SET free_requests_used=3,paid_credits=2 WHERE id=$1',[unverifiedId]);
+   const historyBody={userId:unverifiedId,sessionId:liveSession};
+   const saved=await call('/v1/internal/usage/reserve',{...historyBody,idempotencyKey:crypto.randomUUID(),product:'project',projectJob:historyJob,projectTitle:'CI paid project'},svc);
+   assert.equal(saved.status,200);assert.equal(saved.data.bucket,'paid');
+   assert.equal((await call('/v1/internal/profile',historyBody,svc)).data.projects.length,0);
+   assert.equal((await call('/v1/internal/usage/'+saved.data.reservationId+'/finalize',{outcome:'success'},svc)).status,200);
+   const history=await call('/v1/internal/profile',historyBody,svc);
+   assert.equal(history.status,200);assert.equal(history.data.projects[0].jobId,historyJob);assert.equal(history.data.projects[0].funding,'paid');assert.equal(history.data.projectTotals.paid,1);
+   assert.equal((await call('/v1/internal/profile',{userId:uid,sessionId:liveSession},svc)).status,401);
+   assert.equal((await call('/v1/internal/profile',historyBody)).status,401);
    await pool.query('UPDATE users SET banned=true WHERE id=$1',[unverifiedId]);
    assert.equal((await call('/v1/auth/login',{email:freshEmail,password})).status,403);
    assert.equal((await call('/v1/internal/session/validate',{userId:unverifiedId,sessionId:liveSession},svc)).status,401);
