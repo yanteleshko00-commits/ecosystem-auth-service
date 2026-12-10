@@ -18,7 +18,7 @@
 (function winter(){
 'use strict';
 if(window.top!==window.self||window.NexoraWinter2026)return;
-const deadline=Date.parse('2026-12-15T00:00:00+03:00');
+const deadline=Date.parse('2026-12-25T00:00:00+03:00');
 let paidAccess=false;
 const activeKey='nx-winter-active-session-2026';
 function rememberActive(value){try{if(value)sessionStorage.setItem(activeKey,'1');else sessionStorage.removeItem(activeKey);}catch{}}
